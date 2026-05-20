@@ -1,16 +1,23 @@
-# Gate 3 — Contacts & Customers Foundation (REVIEW-ONLY, v2 patch)
+# Gate 3 — Contacts & Customers Foundation (REVIEW-ONLY, v3 patch)
 
-Status: **review-only, v2**. No SQL applied. No UI. No properties. No billing/AI/PDF/admin. Gate 4 not started.
+Status: **review-only, v3**. No SQL applied. No UI. No properties. No billing/AI/PDF/admin. Gate 4 not started.
 
-v2 patch summary (applied per Codex review):
+v3 delta vs v2 (per user answers to §10):
+- `customer_status` enum finalized: `lead_new`, `contacted`, `qualified`, `proposal`, `negotiation`, `won`, `lost`, `inactive`. `archived` removed (overlaps soft-delete).
+- Phone normalization moved entirely into server functions (TR-aware rules). DB only enforces safe length/format. `primary_phone_raw` always preserved; `primary_phone_e164` may be null when normalization is uncertain.
+- `primary_email` typed as `extensions.citext` (preferred). Documented fallback: switch to `text` with normalized columns before SQL is applied if `extensions.citext` cannot be referenced — never silently swapped during apply.
+- `purge_after = now() + interval '30 days'` for all trash server functions. Purge job itself is deferred.
+- Trash reason enum finalized: `user_request`, `duplicate`, `mistake`, `not_relevant`, `other`. (`merge` removed — merge is not a Gate 3 feature.)
+
+v2 baseline (unchanged):
 - All CRM mutations are **server-function mediated**. No client INSERT/UPDATE/DELETE grants on `contacts`/`customers`. Reads stay on RLS SELECT.
-- `contacts.notes` is **removed** from Gate 3. Notes/activities will land in a later dedicated gate with its own PII/logging/redaction rules.
-- `display_name` is **DB-computed via trigger** on INSERT/UPDATE and cannot be set by the app/server.
+- `contacts.notes` is **removed** from Gate 3. Notes/activities land in a later dedicated gate.
+- `display_name` is **DB-computed via trigger**; caller value always overwritten.
 - Identity and tenancy fields (`id`, `workspace_id`, `created_at`, `created_by`, plus `contact_id` on customers) are **immutable via trigger**.
-- Trashing a contact is **blocked if any active customer references it**. No auto-cascade. User must trash the customer first.
-- Trash/restore is **server-function mediated** (`*.trash`, `*.restore`). Triggers set `deleted_by` and `purge_after`. Clients cannot set `purge_after`. Agents cannot trash/restore.
-- Extensions: explicit `create extension if not exists citext / pg_trgm with schema extensions;` (Gate 3-leading sub-migration if not already present). UUIDs use `extensions.gen_random_uuid()`.
-- `customers.owner_user_id` renamed to `customers.account_owner_user_id` (avoids collision with workspace owner / future property owner).
+- Trashing a contact is **blocked if any active customer references it**. No auto-cascade.
+- Trash/restore is **server-function mediated**. Clients cannot set `deleted_at` or `purge_after`. Agents cannot trash/restore.
+- Extensions: explicit `create extension if not exists citext / pg_trgm with schema extensions;`. UUIDs use `extensions.gen_random_uuid()`.
+- `customers.owner_user_id` renamed to `customers.account_owner_user_id`.
 - Platform admin invariant preserved: **no** `OR current_user_is_platform_admin()` in CRM RLS.
 
 ---
