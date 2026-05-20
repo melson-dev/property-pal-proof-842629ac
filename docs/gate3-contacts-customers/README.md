@@ -316,10 +316,17 @@ All under `src/lib/` as `*.functions.ts` + `*.server.ts` per the Gate 2B layerin
 
 Common contract:
 - Validate input with Zod (no PII echoed in error messages).
-- Resolve `workspace_id` from the input and assert caller membership / role via the existing Gate 1 helpers.
-- Mutate via `supabaseAdmin` (service-role) so triggers run with `auth.uid() is null` and the trash-state-guard accepts the toggle.
-- For `*.update` server fns, server explicitly excludes immutable columns from the update payload — defense in depth on top of the trigger.
-- Emit one `app_events` row via `recordEventBestEffort` with allow-listed metadata (§8). Metadata never contains names, emails, phones, addresses, notes.
+- Resolve `workspace_id` from the input and assert caller membership / role via the existing Gate 1 workspace-role helpers (`current_user_has_min_workspace_role`, `current_user_is_workspace_member`).
+- **Platform-admin status alone gives no Gate 3 CRM access.** A platform admin who is not also a workspace member with the required role MUST be rejected by the server function before any DB mutation. There is no platform-admin escape hatch in Gate 3.
+- Mutate via `supabaseAdmin` (service-role) so triggers see `private._internal_is_service_context() = true` and the trash-state-guard accepts the toggle. The trigger does NOT use `auth.uid() is null` for this decision.
+- **Server function explicitly supplies actor fields on every mutation:**
+  - `*.create`: payload includes `created_by = caller_user_id` and `updated_by = caller_user_id`.
+  - `*.update` / `*.changeStatus` / `*.assign`: payload includes `updated_by = caller_user_id`.
+  - `*.trash`: payload includes `updated_by = caller_user_id`, `deleted_by = caller_user_id`, `deleted_at = now()`, `purge_after = now() + interval '30 days'`.
+  - `*.restore`: payload includes `updated_by = caller_user_id`, `deleted_at = null`, `deleted_by = null`, `purge_after = null`.
+  - Triggers raise typed errors if any required actor field is NULL. Triggers never overwrite actor fields to NULL and never set actor from `auth.uid()` for service-role writes.
+- For `*.update` server fns, server explicitly excludes immutable columns (`id`, `workspace_id`, `contact_id`, `created_at`, `created_by`) from the update payload — defense in depth on top of the immutability trigger.
+- Emit one `app_events` row via `recordEventBestEffort` with allow-listed metadata (§8). Metadata never contains names, emails, phones, addresses, notes. `actor_user_id = caller_user_id`.
 
 ### 7.1 Phone normalizer (server-side, TR-aware)
 
@@ -341,15 +348,25 @@ DB enforces only the E.164 regex CHECK on `primary_phone_e164` and a reasonable 
 
 ### 7.2 Trash defaults (server-side)
 
-`contact.trash` / `customer.trash` server functions set:
+`contact.trash` / `customer.trash` server functions set on the UPDATE payload:
 
 ```
 deleted_at   = now()
-deleted_by   = auth.uid()
+deleted_by   = caller_user_id      -- explicitly supplied by the server fn
+updated_by   = caller_user_id      -- explicitly supplied by the server fn
 purge_after  = now() + interval '30 days'
 ```
 
-Gate 3 does **not** implement the purge job. Hard-delete sweeping `purge_after <= now()` rows is a later hardening/cleanup workflow (referenced in `docs/gate1-future-deletion-workflow.md`).
+`contact.restore` / `customer.restore` set:
+
+```
+deleted_at   = null
+deleted_by   = null
+purge_after  = null
+updated_by   = caller_user_id
+```
+
+Triggers reject the mutation if `private._internal_is_service_context()` is false or if required actor fields are NULL. Gate 3 does **not** implement the purge job — sweeping `purge_after <= now()` is deferred to a later hardening gate (see `docs/gate1-future-deletion-workflow.md`).
 
 ---
 
