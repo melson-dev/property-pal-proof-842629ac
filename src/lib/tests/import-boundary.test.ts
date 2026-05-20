@@ -21,7 +21,7 @@ function stripComments(text: string): string {
 }
 
 describe('storage.functions.ts import boundary', () => {
-  const src = read(FN_FILE);
+  const src = stripComments(read(FN_FILE));
 
   it('T2B-1: does not import @/integrations/supabase/client.server at module scope', () => {
     const moduleScope = src.split(/\n(?:export\s+const|async\s+function|function)\s/)[0];
