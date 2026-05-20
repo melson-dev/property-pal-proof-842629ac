@@ -263,11 +263,11 @@ Folding: `İ/I/ı → i`, `Ş/ş → s`, `Ğ/ğ → g`, `Ü/ü → u`, `Ö/ö �
 
 ### 6.3 Phone
 
-Always stored E.164; server normalizes input.
+Normalization is **server-side only** (see §7.1). DB enforces only the E.164 format CHECK and length. `primary_phone_raw` is always preserved exactly as entered; `primary_phone_e164` may be NULL when the server cannot produce a confident E.164. Search uses both: `primary_phone_e164` for exact match and the digit-folded copy in `search_normalized` for fuzzy match.
 
 ### 6.4 Email
 
-`citext` (case-insensitive equality); also folded into `search_normalized`.
+`extensions.citext` (case-insensitive equality); also folded into `search_normalized`. Fallback: if `extensions.citext` cannot be referenced in this Supabase setup, switch to `text` plus a server/trigger-normalized lowercase column **before SQL is applied** — never silently swapped during apply.
 
 ---
 
