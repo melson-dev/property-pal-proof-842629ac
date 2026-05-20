@@ -281,40 +281,8 @@ describe('signedReadUrl on temp-uploads', () => {
   });
 });
 
-// =================================================================
-// signedReadUrl strict audit failure (T2B-10)
-// =================================================================
-describe('signedReadUrl strict audit failure', () => {
-  it('T2B-10: audit failure → 500, response contains no url field', async () => {
-    const out = (await handleUploadInit(uploadInput(F.ws1.id), ctxFor(F.agent))) as {
-      temp_object_key: string;
-    };
-
-    const mod = await import('../app-events.server');
-    const original = mod.recordEventStrict;
-    (mod as { recordEventStrict: typeof original }).recordEventStrict = async () => {
-      throw new Error('audit_insert_failed:storage.signed_url_issued');
-    };
-    let thrown: unknown;
-    let res: unknown;
-    try {
-      res = await handleSignedReadUrl(
-        { bucket: TEMP_BUCKET, object_key: out.temp_object_key },
-        ctxFor(F.agent),
-      );
-    } catch (e) {
-      thrown = e;
-    } finally {
-      (mod as { recordEventStrict: typeof original }).recordEventStrict = original;
-    }
-    expect(thrown).toBeInstanceOf(StorageFnError);
-    expect((thrown as StorageFnError).status).toBe(500);
-    expect(res).toBeUndefined();
-    // The thrown error must not contain the URL.
-    const dump = JSON.stringify(thrown, Object.getOwnPropertyNames(thrown));
-    expect(dump).not.toContain('storage/v1/object');
-  });
-});
+// signedReadUrl STRICT-AUDIT failure (T2B-10) lives in
+// storage-server-audit-fail.test.ts (vi.mock hoisting required).
 
 // =================================================================
 // signedReadUrl on tenant buckets — platform admin denied
