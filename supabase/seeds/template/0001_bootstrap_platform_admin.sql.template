@@ -1,0 +1,28 @@
+-- Gate 1 seed template — bootstrap the first platform admin.
+-- REVIEW-ONLY TEMPLATE. Do NOT commit a filled-in copy with a real UUID.
+--
+-- Usage:
+--   1. The first admin signs up through the normal flow and verifies email.
+--   2. Operator obtains their auth.users.id (e.g. via Cloud dashboard).
+--   3. Copy this file to supabase/seeds/local/0001_bootstrap_platform_admin.sql
+--      (gitignored), replace <BOOTSTRAP_USER_ID>, then apply manually after
+--      review.
+--
+-- Rollback policy:
+--   Do NOT delete rows from platform_admins or platform_admin_audit. To
+--   revoke the bootstrap admin, insert a compensating audit row and remove
+--   the platform_admins row via a future reviewed grant/revoke RPC.
+--
+-- This script must be applied with a role that can bypass RLS (the
+-- migration role). It must NOT be runnable by anon/authenticated.
+
+begin;
+
+insert into public.platform_admins (user_id, granted_by, reason)
+values ('<BOOTSTRAP_USER_ID>'::uuid, null, 'Initial bootstrap')
+on conflict (user_id) do nothing;
+
+insert into public.platform_admin_audit (action, target_user_id, actor_user_id, reason)
+values ('seeded', '<BOOTSTRAP_USER_ID>'::uuid, null, 'Initial bootstrap');
+
+commit;
