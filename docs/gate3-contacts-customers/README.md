@@ -215,29 +215,47 @@ Server functions enforce these role checks **before** mutating; RLS denies all d
 
 ### 4.1 `private._internal_contact_in_workspace(_contact_id uuid, _workspace_id uuid) returns boolean`
 
-`security definer`, `stable`, `search_path = ''`. True iff a `contacts` row exists with that id, workspace, and `deleted_at is null`. Used by `customers` integrity trigger.
+`security definer`, `stable`, `search_path = ''`. True iff a `contacts` row exists with that id, workspace, and `deleted_at is null`. Used by the customers integrity trigger **after** the trigger has acquired a row lock on the referenced contact (see §4.3).
 
 ### 4.2 `private._internal_tr_fold(text) returns text`
 
 `immutable`. Turkish-fold + lower; see §6.
 
+### 4.3a `private._internal_is_service_context() returns boolean`
+
+**New in v4.** `security definer`, `stable`, `search_path = ''`.
+
+Returns true **only** when the current execution context is the trusted service role. Concretely it checks `current_setting('request.jwt.claim.role', true) = 'service_role'` **or** `auth.role() = 'service_role'` (whichever Supabase exposes reliably in trigger context — both checked, ORed).
+
+Returns false for:
+- anonymous / no-JWT (`auth.role()` returns `'anon'`)
+- authenticated end-user sessions (`auth.role() = 'authenticated'`)
+- any unknown / unset role
+
+**Trash-state guards and any trigger that permits service-role-only mutation of `deleted_at`/`deleted_by`/`purge_after` MUST call this helper. `auth.uid() is null` is forbidden as a service-context test** because anon/no-JWT contexts also produce `null` `auth.uid()` and could slip past the guard if a future grant or policy mistake allowed an anon UPDATE to reach the trigger.
+
 ### 4.3 Triggers (not exposed)
+
+**Cross-cutting rule (v4):** triggers maintain timestamps, search, display_name, and integrity. **Triggers do NOT derive actor identity.** `created_by` / `updated_by` / `deleted_by` are supplied by the server function and validated by triggers — never overwritten to NULL, never silently set from `auth.uid()` for service-role writes.
 
 On `contacts`:
 - `contacts_compute_display_name_biud` — BEFORE INSERT/UPDATE: overwrites `NEW.display_name` from `first_name`/`last_name`/`company_name` (rules in §4.4). Trigger ignores any value caller supplied.
-- `contacts_set_audit_fields_biud` — sets `updated_at = now()`, `updated_by = auth.uid()` on UPDATE; on INSERT stamps `created_at`, `created_by`.
+- `contacts_set_timestamps_biud` — BEFORE INSERT stamps `created_at = now()`; BEFORE UPDATE stamps `updated_at = now()`. **Does not touch `created_by`/`updated_by`.**
+- `contacts_validate_actor_fields_biud` — BEFORE INSERT: raises if `NEW.created_by is null` or `NEW.updated_by is null`. BEFORE UPDATE: raises if `NEW.updated_by is null`. If `OLD.deleted_at is null and NEW.deleted_at is not null` (trashing), raises if `NEW.deleted_by is null`. If `OLD.deleted_at is not null and NEW.deleted_at is null` (restoring), forces `NEW.deleted_by = null` and `NEW.purge_after = null`.
 - `contacts_immutability_bu` — BEFORE UPDATE: raises if any of `id`, `workspace_id`, `created_at`, `created_by` change.
 - `contacts_search_refresh_biud` — recomputes `search_tsv`, `search_normalized`.
-- `contacts_block_trash_with_active_customer_bu` — BEFORE UPDATE: if `OLD.deleted_at is null and NEW.deleted_at is not null`, raise if `exists (select 1 from public.customers where contact_id = NEW.id and workspace_id = NEW.workspace_id and deleted_at is null)`.
-- `contacts_trash_state_guard_bu` — BEFORE UPDATE: if `deleted_at` toggles (either direction) OR `purge_after` changes, the caller must be service-role (`auth.uid() is null`). Direct authenticated callers are blocked even if a future grant slipped through. Server functions perform admin role check before the UPDATE.
-- `contacts_validate_purge_after_biud` — `purge_after` must be `> coalesce(deleted_at, now())`.
+- `contacts_block_trash_with_active_customer_bu` — BEFORE UPDATE: if `OLD.deleted_at is null and NEW.deleted_at is not null`, takes `SELECT ... FOR UPDATE` over `public.customers` rows matching `(workspace_id, contact_id)` in a fixed order (by `id` asc) to align with the lock order taken by `customers_validate_contact_workspace_biud`, then raises typed error `gate3.contact_has_active_customer` if any row has `deleted_at is null`.
+- `contacts_trash_state_guard_bu` — BEFORE UPDATE: if `deleted_at` toggles (either direction) OR `purge_after` changes OR `deleted_by` changes, requires `private._internal_is_service_context() = true`. Otherwise raises typed error `gate3.trash_state_requires_service_context`. (Authenticated/anon callers are rejected even if a future grant slipped through.)
+- `contacts_validate_purge_after_biud` — when `deleted_at` is not null, `purge_after` must be `> deleted_at`; when `deleted_at` is null, `purge_after` must be null.
 
 On `customers`:
-- `customers_set_audit_fields_biud`
+- `customers_set_timestamps_biud` — same pattern; does not touch actor fields.
+- `customers_validate_actor_fields_biud` — same INSERT/UPDATE/trash/restore rules as contacts.
 - `customers_immutability_bu` — BEFORE UPDATE: raises if any of `id`, `workspace_id`, `contact_id`, `created_at`, `created_by` change.
-- `customers_validate_contact_workspace_biud` — `_internal_contact_in_workspace`.
+- `customers_validate_contact_workspace_biud` — BEFORE INSERT/UPDATE: executes `SELECT id, workspace_id, deleted_at FROM public.contacts WHERE id = NEW.contact_id FOR UPDATE` (row lock on referenced contact). Then validates: row exists, `workspace_id = NEW.workspace_id`, `deleted_at is null` (only for inserts and for updates that leave the customer active, i.e. `NEW.deleted_at is null`). Raises typed errors `gate3.contact_not_found`, `gate3.contact_workspace_mismatch`, `gate3.contact_is_trashed`. This `FOR UPDATE` lock serializes customer create/update against `contact.trash`, closing the race that could otherwise leave an active customer referencing a trashed contact.
+- `customers_validate_restore_uniqueness_bu` — BEFORE UPDATE: if `OLD.deleted_at is not null and NEW.deleted_at is null` (restore), raise typed error `gate3.active_customer_already_exists` if `exists (select 1 from public.customers where workspace_id = NEW.workspace_id and contact_id = NEW.contact_id and deleted_at is null and id <> NEW.id)`. Surfaces a known error type rather than letting the partial UNIQUE index fire a generic `23505`.
 - `customers_validate_assignment_biud` — `assigned_to` / `account_owner_user_id` must be workspace members at write time.
-- `customers_trash_state_guard_bu` — same posture as contacts (service-role-only `deleted_at`/`purge_after` toggles).
+- `customers_trash_state_guard_bu` — same posture as contacts; gated by `private._internal_is_service_context()`.
 - `customers_validate_purge_after_biud`.
 
 ### 4.4 `display_name` compute rules
