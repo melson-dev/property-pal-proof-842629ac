@@ -600,16 +600,16 @@ No open questions remain. Plan is ready for Codex final review before SQL.
 
 ---
 
-**Next step:** Codex final review of v3. After sign-off, Gate 3 will be split into:
+**Next step:** Codex final review of v4. After sign-off, Gate 3 will be split into:
 - 3A — extensions (`citext`, `pg_trgm` in `extensions`) + enums (`contact_kind`, `customer_status`, `customer_source`, `trash_reason`) + tables + indexes
-- 3B — triggers (display_name, immutability, audit, integrity, trash-state-guard, trash-block-with-active-customer, search)
+- 3B — triggers (display_name, immutability, timestamps, **actor-field validation**, integrity with `FOR UPDATE` lock, trash-state-guard via `_internal_is_service_context()`, trash-block-with-active-customer, restore-uniqueness, search) + `private._internal_is_service_context()` helper
 - 3C — RLS policies + read-only grants
-- 3D — `app_events` CHECK extension + server functions (`contact.create/update/trash/restore`, `customer.create/update/changeStatus/assign/trash/restore`)
-- 3E — runtime test suite G3-T1..T49
+- 3D — `app_events` CHECK migration (named drop/recreate with drift assertion) + server functions (`contact.create/update/trash/restore`, `customer.create/update/changeStatus/assign/trash/restore`) with explicit actor-field payloads and platform-admin isolation
+- 3E — runtime test suite G3-T1..T78
 
 ---
 
-## Gate 3 v3 final summary
+## Gate 3 v4 final summary
 
 ### Final tables
 - `public.contacts`
