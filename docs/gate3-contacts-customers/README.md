@@ -495,12 +495,53 @@ No open questions remain. Plan is ready for Codex final review before SQL.
 
 ---
 
-**Next step:** answer the remaining open questions in §10. After approval, Gate 3 will be split into:
-- 3A — extensions + enums + tables + indexes
-- 3B — triggers (display_name, immutability, audit, integrity, trash-state-guard, search)
+**Next step:** Codex final review of v3. After sign-off, Gate 3 will be split into:
+- 3A — extensions (`citext`, `pg_trgm` in `extensions`) + enums (`contact_kind`, `customer_status`, `customer_source`, `trash_reason`) + tables + indexes
+- 3B — triggers (display_name, immutability, audit, integrity, trash-state-guard, trash-block-with-active-customer, search)
 - 3C — RLS policies + read-only grants
-- 3D — `app_events` CHECK extension + server functions (`contact.*`, `customer.*`)
+- 3D — `app_events` CHECK extension + server functions (`contact.create/update/trash/restore`, `customer.create/update/changeStatus/assign/trash/restore`)
 - 3E — runtime test suite G3-T1..T49
+
+---
+
+## Gate 3 v3 final summary
+
+### Final tables
+- `public.contacts`
+- `public.customers`
+
+(No `contact_tags`, no `notes` table, no activities/properties/deals.)
+
+### Final enums
+- `contact_kind`: `person`, `company`
+- `customer_status`: `lead_new`, `contacted`, `qualified`, `proposal`, `negotiation`, `won`, `lost`, `inactive`
+- `customer_source`: `unknown`, `manual`, `website_form`, `referral`, `phone_inbound`, `walk_in`, `import`, `marketplace`, `social_media`, `partner`
+- `trash_reason`: `user_request`, `duplicate`, `mistake`, `not_relevant`, `other`
+
+### Final server functions (Gate 3 surface)
+- `contact.create`, `contact.update`, `contact.trash`, `contact.restore`
+- `customer.create`, `customer.update`, `customer.changeStatus`, `customer.assign`, `customer.trash`, `customer.restore`
+
+### Final RLS posture
+- SELECT-only for `authenticated` on both tables (active rows for members; trash for ≥ admin).
+- **No** INSERT/UPDATE/DELETE policies. **No** write grants to `authenticated`/`anon`.
+- **No** `current_user_is_platform_admin()` in any CRM policy.
+- Triggers enforce immutability, trash-state-guard (service-role-only `deleted_at`/`purge_after`), trash-block-with-active-customer, integrity, display_name compute, search refresh.
+
+### Final `app_events` additions
+`contact.created`, `contact.updated`, `contact.trashed`, `contact.restored`, `customer.created`, `customer.updated`, `customer.status_changed`, `customer.assigned`, `customer.trashed`, `customer.restored` — all best-effort, allow-listed metadata, no PII.
+
+### Final test list
+G3-T1..T49 (§9). Covers RLS read, direct-write denial (T8–T14), audit emission (T15–T20), trash/restore behavior incl. block-with-active-customer (T21–T26), immutability (T27–T31), display_name compute (T32–T34), cross-workspace/assignment integrity (T35–T37), Turkish search (T38–T43), schema/posture invariants incl. `notes` absent and platform-admin grep (T44–T49).
+
+### Remaining risks (post-v3)
+- `extensions.citext` reference fails on this Supabase setup → mitigated by the documented fallback path: switch to `text` + normalized columns **before** SQL apply.
+- Server phone normalizer produces a false-negative E.164 → mitigated by always preserving `primary_phone_raw` and including digit-folded copy in search.
+- 30-day `purge_after` with no purge job → trashed rows accumulate; acceptable until the hardening gate ships the purge sweeper.
+- `customer_status` enum churn → additive-only ALTER TYPE in future gates.
+
+### Readiness
+**Ready for Codex final review before SQL.** No open questions. No deferred decisions blocking 3A.
 
 ---
 
