@@ -71,3 +71,50 @@ This document set is the SQL-level companion to `docs/gate3-contacts-customers/R
 - [ ] No CRM policy contains `OR private._internal_is_platform_admin(...)` or `OR public.current_user_is_platform_admin()`.
 
 When all boxes are checked, this review-only set is cleared to be copied into `supabase/migrations/` for apply.
+
+---
+
+## v7 patch (post-Codex SQL/RPC review)
+
+The following corrections were applied to the review-only set after Codex's
+review of the actual SQL/RPC files. No code has been promoted to
+`supabase/migrations/` yet.
+
+- **DO-block syntax (0020, 0027, 0028).** Every `do $$ ... $$;` block now
+  ends with an explicit `END;` line followed by `$$;`. The legacy `end $$;`
+  one-liner is forbidden and scanned for by smoke test G3-T102.
+- **Extension schema assertions (0020).** After `create extension if not exists`,
+  the migration now hard-fails with `gate3.extension_schema_mismatch` if `citext`
+  or `pg_trgm` is installed outside the `extensions` schema (covers the case
+  where a prior install placed them in `public`).
+- **Gate 2 event names (0027).** The CHECK now lists the *actual* Gate 2
+  event names (`storage.upload_init`, `storage.signed_url_issued`,
+  `storage.upload_validated`, `storage.delete`, `storage.cleanup_temp`) — the
+  previous dotted forms (`storage.upload.init`, etc.) were wrong.
+- **CHECK lookup hardening (0027).** Instead of a single `SELECT INTO` that
+  silently picks one matching constraint, the migration now counts matches
+  and aborts with `gate3.app_events_check_missing` (zero) or
+  `gate3.app_events_check_ambiguous` (more than one) before the existing
+  name-drift check.
+- **`GET DIAGNOSTICS` boolean bug (0025).** Removed `v_exists boolean` and
+  the `GET DIAGNOSTICS v_exists = ROW_COUNT` line in
+  `_internal_gate3_customers_validate_contact_workspace`. The function now
+  uses `IF NOT FOUND THEN ... gate3.contact_not_found` after `SELECT ... INTO`.
+- **Trigger binding split (0025).** `customers_validate_contact_workspace_biud`
+  is replaced by two narrower triggers:
+  - `..._bi` on INSERT, and
+  - `..._bu_restore` on UPDATE `WHEN (OLD.deleted_at IS NOT NULL AND NEW.deleted_at IS NULL)`.
+  Routine customer UPDATE / change_status / assign / trash no longer take a
+  contact lock, eliminating the lock-order inversion against `contact.trash`.
+- **Lock order — `customer.restore` (0028).** The RPC now peeks the customer
+  without a lock, locks the **contact first**, locks the **customer second**,
+  and rechecks state under both locks before authorizing. This matches the
+  global Gate 3 lock order (contact → customer (id asc)) and aligns with
+  `contact.trash` to prevent deadlock.
+- **`returns jsonb` (0028).** All `public.server_gate3_*` wrappers (and their
+  `private._internal_gate3_*` cores) return `jsonb` instead of the composite
+  `private.gate3_mutation_dto`. The composite type is removed entirely; the
+  RPC body builds the DTO via `jsonb_build_object(...)`. This avoids a
+  PostgREST serialization risk and stops exposing a `private.*` type over the
+  RPC surface. A new apply-time invariant (`gate3.rpc_return_type_invariant`)
+  enforces it.

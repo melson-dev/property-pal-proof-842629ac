@@ -149,3 +149,19 @@ Gate 3 RPCs pass `_actor_user_id` into these directly. This pattern is identical
 - ❌ Billing / AI / PDF surfaces.
 
 Anything outside this list that touches CRM data needs a fresh plan-first / review-first cycle per the workspace knowledge contract.
+
+---
+
+## v7 security delta (post-SQL/RPC review)
+
+No security posture changes. v7 fixes are SQL-correctness and
+deadlock-avoidance; the security guarantees from v6 remain unchanged:
+
+- `service_role`-only execution on every `public.server_gate3_*` RPC.
+- Service-context-only trash-field mutation, via `private._internal_is_service_context()`.
+- Loaded-row authorization (caller-supplied `workspace_id` is advisory).
+- No platform-admin CRM escape hatch in any RLS policy or RPC.
+- PII-safe `app_events` metadata (event names patched in v7 to match the
+  Gate 2 reality, but the allow-list and PII rule are unchanged).
+- Public RPC wrappers now return `jsonb` (not a `private.*` composite), which
+  also removes the minor surface of leaking an internal type name to clients.
