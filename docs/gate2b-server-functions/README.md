@@ -95,7 +95,12 @@ export const TempKeyInput = z.object({
 
 `.strict()` rejects unknown keys — defense against payload smuggling.
 
-### 2.3 `app-events.server.ts` — recordEvent helper
+### 2.3 `app-events.server.ts` — recordEvent helpers
+
+Two helpers. Use the **strict** variant whenever the success of the user-facing
+operation hands back a **bearer credential** (a signed Storage URL). Use the
+**best-effort** variant for non-bearer lifecycle events where audit failure
+must not roll back the user action.
 
 ```ts
 // SERVER-ONLY. Imports supabaseAdmin.
@@ -106,8 +111,6 @@ type EventType =
   | 'storage.delete'
   | 'storage.cleanup_temp';
 
-// Allow-listed metadata keys per event_type. Anything else is dropped
-// (defensive — prevents accidental URL/PII inclusion).
 const METADATA_ALLOWLIST: Record<EventType, ReadonlyArray<string>> = {
   'storage.upload_init':       ['bucket_id','object_key','expected_mime','expected_size_bytes'],
   'storage.signed_url_issued': ['bucket_id','object_key','ttl_seconds'],
@@ -116,14 +119,16 @@ const METADATA_ALLOWLIST: Record<EventType, ReadonlyArray<string>> = {
   'storage.cleanup_temp':      ['deleted_objects','expired_intents','validated_reaped'],
 };
 
-export async function recordEvent(args: {
+type RecordEventArgs = {
   event_type: EventType;
   workspace_id: string | null;
   actor_user_id: string | null;
   subject_type?: string | null;
   subject_id?: string | null;
   metadata?: Record<string, unknown>;
-}): Promise<void> {
+};
+
+function buildRow(args: RecordEventArgs) {
   const allowed = METADATA_ALLOWLIST[args.event_type];
   const filtered: Record<string, unknown> = {};
   for (const k of allowed) {
@@ -131,20 +136,59 @@ export async function recordEvent(args: {
   }
   // CRITICAL: never include `signed_url`, `url`, `token`, `authorization`,
   //           `ip`, `user_agent_raw`, or anything not on the allow-list.
-  await supabaseAdmin.from('app_events').insert({
+  return {
     event_type: args.event_type,
     workspace_id: args.workspace_id,
     actor_user_id: args.actor_user_id,
     subject_type: args.subject_type ?? null,
     subject_id: args.subject_id ?? null,
     metadata: filtered,
-  });
+  };
+}
+
+/**
+ * STRICT: throws on insert failure. Caller MUST treat the throw as a hard
+ * failure of the surrounding operation. Use ONLY for operations whose
+ * success returns a bearer credential (signed Storage URL).
+ *
+ * Failure contract for callers:
+ *   - do NOT return the bearer credential to the client
+ *   - perform any compensating cleanup (delete intent row / remove object)
+ *     BEFORE returning
+ *   - return a generic `500` envelope. Never leak the underlying error.
+ */
+export async function recordEventStrict(args: RecordEventArgs): Promise<void> {
+  const { error } = await supabaseAdmin.from('app_events').insert(buildRow(args));
+  if (error) throw new Error(`audit_insert_failed: ${args.event_type}`);
+}
+
+/**
+ * BEST-EFFORT: never throws. Use for non-bearer lifecycle events where the
+ * user-facing operation has already completed and rolling it back would do
+ * more harm than the missing audit row.
+ */
+export async function recordEventBestEffort(args: RecordEventArgs): Promise<void> {
+  try {
+    const { error } = await supabaseAdmin.from('app_events').insert(buildRow(args));
+    if (error) console.error('[audit] best-effort insert failed', args.event_type, error.message);
+  } catch (e) {
+    console.error('[audit] best-effort insert threw', args.event_type, e);
+  }
 }
 ```
 
-`recordEvent` never throws to the caller — failures are logged to the worker
-log and swallowed (audit best-effort; the user action already succeeded).
-This keeps audit failure from rolling back a successful storage operation.
+**Variant assignment (binding):**
+
+| event_type | helper | reason |
+|---|---|---|
+| `storage.upload_init`       | `recordEventStrict`     | response carries a signed **upload** URL (bearer) |
+| `storage.signed_url_issued` | `recordEventStrict`     | response carries a signed **read** URL (bearer) |
+| `storage.upload_validated`  | `recordEventBestEffort` | no credential returned |
+| `storage.delete`            | `recordEventBestEffort` | no credential returned |
+| `storage.cleanup_temp`      | `recordEventBestEffort` | server-internal, no credential |
+
+Audit failure for bearer-issuing operations MUST prevent the credential from
+leaving the server. See §3.1 and §3.2 for the compensating-action contract.
 
 ### 2.4 `rate-limit.server.ts`
 
