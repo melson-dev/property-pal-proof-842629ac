@@ -246,7 +246,7 @@ public.server_gate3_customer_trash(
 ) returns jsonb
 ```
 
-**Locks:** `FOR UPDATE` on customer.
+**Locks:** `FOR UPDATE` on the customer row **only**. No contact lock — the contact-workspace trigger is not bound to non-restore UPDATEs, so concurrent `contact.trash` (which locks contact → customers in id ASC) cannot deadlock with `customer.trash`.
 
 **Authorization:** `≥ admin` against derived workspace.
 
