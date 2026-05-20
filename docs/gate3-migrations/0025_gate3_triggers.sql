@@ -396,9 +396,23 @@ create trigger customers_validate_purge_after_biud
   before insert or update on public.customers
   for each row execute function private._internal_gate3_validate_purge_after();
 
-create trigger customers_validate_contact_workspace_biud
-  before insert or update on public.customers
-  for each row execute function private._internal_gate3_customers_validate_contact_workspace();
+-- Split into two bindings so routine UPDATE / change_status / assign / trash
+-- do NOT take a contact FOR UPDATE lock. The trigger only fires on:
+--   (a) INSERT (customer.create)
+--   (b) restore-to-active UPDATE (customer.restore)
+-- Both paths are guaranteed by the calling RPC to have already locked the
+-- contact FIRST, so the trigger's re-acquisition is a no-op and lock order
+-- (contact → customer) holds globally.
+create trigger customers_validate_contact_workspace_bi
+  before insert on public.customers
+  for each row
+  execute function private._internal_gate3_customers_validate_contact_workspace();
+
+create trigger customers_validate_contact_workspace_bu_restore
+  before update on public.customers
+  for each row
+  when (OLD.deleted_at is not null and NEW.deleted_at is null)
+  execute function private._internal_gate3_customers_validate_contact_workspace();
 
 create trigger customers_validate_restore_uniqueness_bu
   before update on public.customers
