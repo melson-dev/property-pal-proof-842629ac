@@ -32,9 +32,24 @@ src/routes/api/public/cron/
 
 ### Import boundary rules (enforced)
 
+- `storage.functions.ts` MUST NOT:
+  - import `@/integrations/supabase/client.server` (service-role client) —
+    directly or transitively at module scope.
+  - import any `*.server.ts` module at module scope.
+  - re-export anything from any `*.server.ts` module.
+  - use `export * from ...` (any source) — wildcard re-exports are banned
+    because they defeat Vite's splitter and can transitively leak server-only
+    bindings.
+- `storage.functions.ts` SHOULD use **dynamic** `await import('./storage.server')`
+  **inside** each `createServerFn(...).handler(async () => { ... })` body
+  whenever the TanStack Start splitter supports it, to minimize the surface
+  area through which a server-only module could leak into the client bundle.
+  If the dynamic-import form is incompatible with `createServerFn`'s
+  transform, fall back to a top-level `import` of `./storage.server` and
+  rely on the splitter to stub it — but this is the second choice, not the
+  default.
 - `*.functions.ts` files: contain ONLY `createServerFn(...)` declarations and
-  their imports. No plain helpers, no constants, no re-exports. Splitter must
-  be able to stub the file in client bundles.
+  their imports. No plain helpers, no constants, no re-exports.
 - `*.server.ts` files: hard-blocked from client bundles by the
   TanStack/Vite import protector. The service-role client
   (`@/integrations/supabase/client.server`) is imported **only** here.
@@ -45,7 +60,8 @@ src/routes/api/public/cron/
   call `useServerFn(...)` on the exported server fn instead.
 - Cron route lives at `src/routes/api/public/cron/cleanup-temp-uploads.ts`
   per the `/api/public/*` external-caller convention. It does NOT use
-  `requireSupabaseAuth`. HMAC verification is the only gate.
+  `requireSupabaseAuth`. HMAC verification (and the `CRON_HMAC_SECRET`
+  presence check) is the only gate.
 
 ---
 
