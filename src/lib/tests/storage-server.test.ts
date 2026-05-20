@@ -399,15 +399,18 @@ describe('signedReadUrl on tenant bucket (property-photos)', () => {
   });
 
   it('T17: workspace member (viewer) can get signed url for tenant bucket', async () => {
-    // We can't easily place an object; the signed URL is issued regardless of file existence.
+    // Seed an object via service-role so createSignedUrl can succeed.
+    const key = `workspace/${F.ws1.id}/photos/seed-${Date.now()}.jpg`;
+    const up = await admin.storage
+      .from('property-photos')
+      .upload(key, new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' }));
+    expect(up.error).toBeNull();
     const r = (await handleSignedReadUrl(
-      {
-        bucket: 'property-photos',
-        object_key: `workspace/${F.ws1.id}/photos/noop.jpg`,
-      },
+      { bucket: 'property-photos', object_key: key },
       ctxFor(F.viewer),
     )) as { url: string };
     expect(r.url).toContain('/property-photos/');
+    await admin.storage.from('property-photos').remove([key]);
   });
 });
 
