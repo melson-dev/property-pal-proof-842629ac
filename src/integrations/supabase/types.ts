@@ -14,6 +14,45 @@ export type Database = {
   }
   public: {
     Tables: {
+      app_events: {
+        Row: {
+          actor_user_id: string | null
+          event_type: string
+          id: number
+          ip_hash: string | null
+          metadata: Json
+          occurred_at: string
+          subject_id: string | null
+          subject_type: string | null
+          user_agent: string | null
+          workspace_id: string | null
+        }
+        Insert: {
+          actor_user_id?: string | null
+          event_type: string
+          id?: number
+          ip_hash?: string | null
+          metadata?: Json
+          occurred_at?: string
+          subject_id?: string | null
+          subject_type?: string | null
+          user_agent?: string | null
+          workspace_id?: string | null
+        }
+        Update: {
+          actor_user_id?: string | null
+          event_type?: string
+          id?: number
+          ip_hash?: string | null
+          metadata?: Json
+          occurred_at?: string
+          subject_id?: string | null
+          subject_type?: string | null
+          user_agent?: string | null
+          workspace_id?: string | null
+        }
+        Relationships: []
+      }
       platform_admin_audit: {
         Row: {
           action: Database["public"]["Enums"]["platform_admin_audit_action"]
@@ -86,6 +125,78 @@ export type Database = {
           locale?: string
           timezone?: string
           updated_at?: string
+        }
+        Relationships: []
+      }
+      rate_limit_counters: {
+        Row: {
+          count: number
+          key: string
+          window_start: string
+          workspace_id: string
+        }
+        Insert: {
+          count: number
+          key: string
+          window_start: string
+          workspace_id: string
+        }
+        Update: {
+          count?: number
+          key?: string
+          window_start?: string
+          workspace_id?: string
+        }
+        Relationships: []
+      }
+      storage_upload_intents: {
+        Row: {
+          actor_user_id: string | null
+          app_expires_at: string
+          created_at: string
+          expected_mime: string
+          expected_size_bytes: number
+          failure_reason: string | null
+          id: string
+          status: string
+          target_kind: string
+          target_payload: Json
+          temp_bucket_id: string
+          temp_object_key: string
+          validated_at: string | null
+          workspace_id: string
+        }
+        Insert: {
+          actor_user_id?: string | null
+          app_expires_at: string
+          created_at?: string
+          expected_mime: string
+          expected_size_bytes: number
+          failure_reason?: string | null
+          id?: string
+          status: string
+          target_kind: string
+          target_payload?: Json
+          temp_bucket_id: string
+          temp_object_key: string
+          validated_at?: string | null
+          workspace_id: string
+        }
+        Update: {
+          actor_user_id?: string | null
+          app_expires_at?: string
+          created_at?: string
+          expected_mime?: string
+          expected_size_bytes?: number
+          failure_reason?: string | null
+          id?: string
+          status?: string
+          target_kind?: string
+          target_payload?: Json
+          temp_bucket_id?: string
+          temp_object_key?: string
+          validated_at?: string | null
+          workspace_id?: string
         }
         Relationships: []
       }
@@ -179,6 +290,15 @@ export type Database = {
       current_user_is_platform_admin: { Args: never; Returns: boolean }
       current_user_is_workspace_member: {
         Args: { _workspace_id: string }
+        Returns: boolean
+      }
+      server_consume_rate_limit: {
+        Args: {
+          _key: string
+          _limit: number
+          _window_seconds: number
+          _ws: string
+        }
         Returns: boolean
       }
     }
