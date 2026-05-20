@@ -691,9 +691,9 @@ Please confirm or correct each before I write any code:
    the DB function and wrapper even though Gate 2B doesn't use it, so a
    later promotion path can adopt it without another migration? Default =
    yes (already in the migration).
-7. **Best-effort vs strict audit (risk #5).** Default = best-effort. If you
-   want strict, we'll need a follow-up because Storage + DB atomicity isn't
-   achievable across service boundaries.
+7. **Audit strictness (resolved in v2).** Per Codex Gate 2B v2: strict for
+   bearer-issuing ops (`uploadInit`, `signedReadUrl`); best-effort for
+   non-bearer lifecycle events. No further question — locked in.
 
 ---
 
