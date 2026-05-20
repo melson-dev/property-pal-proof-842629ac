@@ -212,22 +212,30 @@ $$;
 -- =====================================================================
 -- I) customers integrity: contact same workspace, not trashed (with FOR UPDATE)
 -- =====================================================================
+--
+-- This trigger is bound only to INSERT and to UPDATEs that transition the
+-- customer from trashed back to active (the "restore-to-active" path). See
+-- the trigger-bindings block below — it is NOT bound to every UPDATE, because
+-- contact_id / workspace_id are immutable (see *_immutability triggers) so
+-- routine update / change_status / assign / trash never need to re-lock the
+-- contact and we must avoid taking a contact lock on those paths to keep the
+-- global lock order (contact → customer) intact.
 create or replace function private._internal_gate3_customers_validate_contact_workspace()
 returns trigger language plpgsql set search_path = '' as $$
 declare
   v_contact_workspace uuid;
   v_contact_deleted   timestamptz;
-  v_exists            boolean;
 begin
   -- Row lock on the referenced contact; serializes against contact.trash.
+  -- Lock order: contact first. The calling RPC (customer.create / customer.restore)
+  -- already locked this contact, so this is a no-op re-acquisition.
   select workspace_id, deleted_at
   into v_contact_workspace, v_contact_deleted
   from public.contacts
   where id = NEW.contact_id
   for update;
 
-  get diagnostics v_exists = ROW_COUNT;
-  if v_contact_workspace is null then
+  if not found then
     raise exception 'gate3.contact_not_found' using errcode='P0001';
   end if;
 
@@ -235,8 +243,10 @@ begin
     raise exception 'gate3.contact_workspace_mismatch' using errcode='P0001';
   end if;
 
-  -- For inserts and for updates that leave the customer active, the contact must be active.
-  if NEW.deleted_at is null and v_contact_deleted is not null then
+  -- The trigger fires only on INSERT or on restore-to-active. In both cases,
+  -- the resulting row must be active (deleted_at IS NULL) and the contact
+  -- must also be active.
+  if v_contact_deleted is not null then
     raise exception 'gate3.contact_is_trashed' using errcode='P0001';
   end if;
 
