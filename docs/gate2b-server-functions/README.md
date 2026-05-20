@@ -313,13 +313,24 @@ DTOs. All errors thrown to the client are generic `{ code, message }` shapes
      - Platform admin shortcut **NOT** honored (T8/T32 metadata-only).
 5. `consumeRateLimit(parsed_ws, 'storage.signed_url.read')` → false → `429`.
 
-**Side effects:**
+**Side effects (strict order):**
 6. `supabaseAdmin.storage.from(bucket).createSignedUrl(object_key, ttl)`,
-   `ttl = clamp(input.ttl_seconds ?? 300, 1, 3600)`.
-7. `recordEvent('storage.signed_url_issued', { bucket_id, object_key, ttl_seconds })`.
-   **URL never logged.**
+   `ttl = clamp(input.ttl_seconds ?? 300, 1, 3600)`. Hold the URL in a local;
+   **do NOT return it yet**.
+7. `recordEventStrict('storage.signed_url_issued', { bucket_id, object_key, ttl_seconds })`.
+   **URL never logged.** If this throws, return a generic `500 { code: 'internal_error' }`
+   and do **not** return the signed read URL. (No compensating cleanup is
+   needed for a read URL — the credential simply never leaves the server.)
+8. Only after the strict audit row is committed, return the response DTO.
 
 **Output:** `{ url: string, expires_at: string }`.
+
+**Failure matrix:**
+| Cause | HTTP | Event | Notes |
+|---|---|---|---|
+| any auth/rate check | 4xx | none | per branches above |
+| createSignedUrl fail | 500 | none | URL never returned |
+| strict audit insert fail | 500 | none | URL **never** returned to client |
 
 ---
 
