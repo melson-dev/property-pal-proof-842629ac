@@ -1,30 +1,39 @@
-# Gate 3 — Contacts & Customers Foundation (REVIEW-ONLY)
+# Gate 3 — Contacts & Customers Foundation (REVIEW-ONLY, v2 patch)
 
-Status: **review-only**. No SQL applied. No UI. No properties. No billing/AI/PDF/admin. Gate 4 not started.
+Status: **review-only, v2**. No SQL applied. No UI. No properties. No billing/AI/PDF/admin. Gate 4 not started.
 
-This document proposes the data model, RLS posture, helpers, soft-delete approach, search strategy, audit-event taxonomy, and test plan for the Contacts & Customers foundation. Implementation will only proceed after explicit approval and answers to the open questions in §9.
+v2 patch summary (applied per Codex review):
+- All CRM mutations are **server-function mediated**. No client INSERT/UPDATE/DELETE grants on `contacts`/`customers`. Reads stay on RLS SELECT.
+- `contacts.notes` is **removed** from Gate 3. Notes/activities will land in a later dedicated gate with its own PII/logging/redaction rules.
+- `display_name` is **DB-computed via trigger** on INSERT/UPDATE and cannot be set by the app/server.
+- Identity and tenancy fields (`id`, `workspace_id`, `created_at`, `created_by`, plus `contact_id` on customers) are **immutable via trigger**.
+- Trashing a contact is **blocked if any active customer references it**. No auto-cascade. User must trash the customer first.
+- Trash/restore is **server-function mediated** (`*.trash`, `*.restore`). Triggers set `deleted_by` and `purge_after`. Clients cannot set `purge_after`. Agents cannot trash/restore.
+- Extensions: explicit `create extension if not exists citext / pg_trgm with schema extensions;` (Gate 3-leading sub-migration if not already present). UUIDs use `extensions.gen_random_uuid()`.
+- `customers.owner_user_id` renamed to `customers.account_owner_user_id` (avoids collision with workspace owner / future property owner).
+- Platform admin invariant preserved: **no** `OR current_user_is_platform_admin()` in CRM RLS.
 
 ---
 
 ## 1. Proposed tables
 
-Two canonical tables plus one join. All live in `public`.
+Two canonical tables. Both live in `public`.
 
 ### 1.1 `contacts` — canonical person/company record
 
-The single source of truth for PII. A contact is a **person or a company**, scoped to a workspace. Customers/leads/assignees/owners all reference `contacts.id`.
-
-Rationale: keeping PII in one table avoids duplicating phone/email across `customers`, future `tenants`, future `agents_external`, etc., and gives a single surface for GDPR/KVKK erasure later.
+Single source of truth for PII. A contact is a **person or a company**, scoped to a workspace. Customers/leads/assignees/account-owners all reference `contacts.id` (assignees/owners reference workspace members, not contacts — see §2.2).
 
 ### 1.2 `customers` — CRM lifecycle record (lead → customer)
 
-A `customer` is a **workspace's relationship with a contact**, with lifecycle status, source, assignment, and pipeline metadata. One contact can be a customer in multiple workspaces (different relationship per workspace). Within a single workspace, `(workspace_id, contact_id)` is unique.
+A `customer` is a **workspace's relationship with a contact**, with lifecycle status, source, and assignment. One contact can be a customer in multiple workspaces. Within a workspace, `(workspace_id, contact_id)` is unique among active rows.
 
-> Naming: we deliberately use one table `customers` with a `status` column that includes `lead`, rather than a separate `leads` table. A "lead" is just an early-stage customer; splitting them creates painful row migrations on conversion. This matches the Gate 1 plan language ("customers/leads").
+### 1.3 Deferred to later gates
 
-### 1.3 `contact_tags` — optional, deferred
-
-Tagging is **out of scope** for Gate 3. Listed here only to make clear it is intentionally deferred to a later micro-gate. No table created now.
+- `contact_tags`
+- `contacts.notes` (free-form notes) — deferred to a dedicated Notes/Activities gate with PII redaction rules
+- activities / tasks / deals / properties
+- consent / DNC flags
+- merge / dedupe workflow
 
 ---
 
@@ -32,37 +41,38 @@ Tagging is **out of scope** for Gate 3. Listed here only to make clear it is int
 
 ### 2.1 `public.contacts`
 
-| column              | type                          | null | default                       | notes |
-|---------------------|-------------------------------|------|-------------------------------|-------|
-| `id`                | uuid                          | no   | `extensions.gen_random_uuid()`| PK |
-| `workspace_id`      | uuid                          | no   | —                             | FK → `workspaces(id)` ON DELETE RESTRICT |
-| `kind`              | `contact_kind` enum           | no   | `'person'`                    | `'person' | 'company'` |
-| `display_name`      | text                          | no   | —                             | length 1..200, computed by app, stored for search/sort |
-| `first_name`        | text                          | yes  | —                             | length ≤ 100; only meaningful when `kind='person'` |
-| `last_name`         | text                          | yes  | —                             | length ≤ 100; only meaningful when `kind='person'` |
-| `company_name`      | text                          | yes  | —                             | length ≤ 200; only meaningful when `kind='company'` (or person's employer) |
-| `primary_email`     | citext                        | yes  | —                             | normalized lower; format check |
-| `primary_phone_e164`| text                          | yes  | —                             | normalized to E.164 (`^\+[1-9]\d{6,14}$`) |
-| `primary_phone_raw` | text                          | yes  | —                             | what user typed; for display/debug |
-| `notes`             | text                          | yes  | —                             | length ≤ 4000; PII — never logged |
-| `search_tsv`        | tsvector                      | yes  | —                             | populated by trigger; see §6 |
-| `search_normalized` | text                          | yes  | —                             | Turkish-folded concat for trigram; see §6 |
-| `created_at`        | timestamptz                   | no   | `now()`                       | |
-| `updated_at`        | timestamptz                   | no   | `now()`                       | bump via trigger |
-| `created_by`        | uuid                          | yes  | —                             | auth.uid() at insert; nullable for service-role/system creates |
-| `updated_by`        | uuid                          | yes  | —                             | auth.uid() at update |
-| `deleted_at`        | timestamptz                   | yes  | —                             | NULL = active; non-NULL = trashed |
-| `deleted_by`        | uuid                          | yes  | —                             | actor who trashed |
-| `purge_after`       | timestamptz                   | yes  | —                             | scheduled hard-delete eligibility (future workflow) |
+| column              | type         | null | default                        | notes |
+|---------------------|--------------|------|--------------------------------|-------|
+| `id`                | uuid         | no   | `extensions.gen_random_uuid()` | PK; **immutable** |
+| `workspace_id`      | uuid         | no   | —                              | FK → `workspaces(id)` ON DELETE RESTRICT; **immutable** |
+| `kind`              | `contact_kind` enum | no | `'person'`                  | `'person'` \| `'company'` |
+| `display_name`      | text         | no   | —                              | **DB-computed by trigger** (see §4.3). Length 1..200. App/server may NOT set this; any value sent is overwritten. |
+| `first_name`        | text         | yes  | —                              | ≤100; meaningful when `kind='person'` |
+| `last_name`         | text         | yes  | —                              | ≤100; meaningful when `kind='person'` |
+| `company_name`      | text         | yes  | —                              | ≤200; required when `kind='company'`; optional employer when `kind='person'` |
+| `primary_email`     | citext       | yes  | —                              | normalized lower; format check |
+| `primary_phone_e164`| text         | yes  | —                              | E.164 `^\+[1-9]\d{6,14}$` |
+| `primary_phone_raw` | text         | yes  | —                              | what the user typed; display/debug |
+| `search_tsv`        | tsvector     | yes  | —                              | trigger-populated; see §6 |
+| `search_normalized` | text         | yes  | —                              | trigger-populated; see §6 |
+| `created_at`        | timestamptz  | no   | `now()`                        | **immutable** |
+| `updated_at`        | timestamptz  | no   | `now()`                        | trigger-maintained |
+| `created_by`        | uuid         | yes  | —                              | server-fn sets to `auth.uid()`; **immutable** after insert |
+| `updated_by`        | uuid         | yes  | —                              | server-fn sets at update |
+| `deleted_at`        | timestamptz  | yes  | —                              | NULL = active; non-NULL = trashed |
+| `deleted_by`        | uuid         | yes  | —                              | trigger-set by `contact.trash` server fn |
+| `purge_after`       | timestamptz  | yes  | —                              | trigger-set; clients cannot set directly |
+
+> `notes` is **deliberately absent** in Gate 3. Free-form notes will be modeled in the future Notes/Activities gate, where they get their own table, RLS, audit redaction rules, and PII handling.
 
 Constraints:
 - CHECK `kind in ('person','company')`
 - CHECK `length(display_name) between 1 and 200`
 - CHECK `primary_email is null or primary_email ~* '^[^@\s]+@[^@\s]+\.[^@\s]+$'`
 - CHECK `primary_phone_e164 is null or primary_phone_e164 ~ '^\+[1-9]\d{6,14}$'`
-- CHECK `kind <> 'person' or (company_name is not null) or (first_name is not null or last_name is not null)` — a person must have at least one name field, but may also carry company_name (employer)
+- CHECK `kind <> 'person' or (company_name is not null) or (first_name is not null or last_name is not null)`
 - CHECK `kind <> 'company' or company_name is not null`
-- Validation **trigger** (not CHECK) for any time-based rules (e.g. `purge_after > deleted_at`) — per project convention.
+- Validation trigger (not CHECK) for `purge_after > deleted_at`.
 
 Indexes:
 - `(workspace_id) WHERE deleted_at is null`
@@ -70,38 +80,37 @@ Indexes:
 - `(workspace_id, primary_email) WHERE deleted_at is null and primary_email is not null`
 - `(workspace_id, primary_phone_e164) WHERE deleted_at is null and primary_phone_e164 is not null`
 - GIN `(search_tsv)`
-- GIN `(search_normalized gin_trgm_ops)` (requires `pg_trgm`; already enabled by Gate 1 extensions migration — to be confirmed in §9 Q1)
+- GIN `(search_normalized extensions.gin_trgm_ops)`
 - `(workspace_id, deleted_at)` for trash listing
 
-Uniqueness:
-- No hard unique on email/phone. Duplicates happen in CRM (shared family phone, role mailbox). Surface "possible duplicate" in UI later, but do not block writes.
+Uniqueness: no hard unique on email/phone (CRM duplicates are legitimate).
 
 ### 2.2 `public.customers`
 
-| column              | type                              | null | default                       | notes |
-|---------------------|-----------------------------------|------|-------------------------------|-------|
-| `id`                | uuid                              | no   | `extensions.gen_random_uuid()`| PK |
-| `workspace_id`      | uuid                              | no   | —                             | FK → `workspaces(id)` ON DELETE RESTRICT |
-| `contact_id`        | uuid                              | no   | —                             | FK → `contacts(id)` ON DELETE RESTRICT; **same workspace** enforced by trigger |
-| `status`            | `customer_status` enum            | no   | `'lead_new'`                  | see §2.3 |
-| `source`            | `customer_source` enum            | no   | `'unknown'`                   | see §2.4 |
-| `channel`           | text                              | yes  | —                             | free-form sub-channel (e.g. specific campaign name, ≤100 chars) |
-| `assigned_to`       | uuid                              | yes  | —                             | workspace member responsible. **Workflow only. Not authorization.** |
-| `owner_user_id`     | uuid                              | yes  | —                             | optional separate "account owner"; same scope rule as assigned_to. Workflow only. |
-| `pipeline_stage`    | text                              | yes  | —                             | reserved for future kanban; ≤50 chars. No enum yet to avoid early lock-in. |
-| `last_activity_at`  | timestamptz                       | yes  | —                             | denormalized; updated by future activity triggers |
-| `created_at`        | timestamptz                       | no   | `now()`                       | |
-| `updated_at`        | timestamptz                       | no   | `now()`                       | |
-| `created_by`        | uuid                              | yes  | —                             | |
-| `updated_by`        | uuid                              | yes  | —                             | |
-| `deleted_at`        | timestamptz                       | yes  | —                             | |
-| `deleted_by`        | uuid                              | yes  | —                             | |
-| `purge_after`       | timestamptz                       | yes  | —                             | |
+| column                   | type                   | null | default                        | notes |
+|--------------------------|------------------------|------|--------------------------------|-------|
+| `id`                     | uuid                   | no   | `extensions.gen_random_uuid()` | PK; **immutable** |
+| `workspace_id`           | uuid                   | no   | —                              | FK → `workspaces(id)` ON DELETE RESTRICT; **immutable** |
+| `contact_id`             | uuid                   | no   | —                              | FK → `contacts(id)` ON DELETE RESTRICT; same-workspace trigger; **immutable** |
+| `status`                 | `customer_status` enum | no   | `'lead_new'`                   | mutated only via `customer.changeStatus` |
+| `source`                 | `customer_source` enum | no   | `'unknown'`                    | |
+| `channel`                | text                   | yes  | —                              | ≤100 |
+| `assigned_to`            | uuid                   | yes  | —                              | workspace member; **workflow only, not authorization**; mutated via `customer.assign` |
+| `account_owner_user_id`  | uuid                   | yes  | —                              | optional separate "account owner" (renamed from `owner_user_id` to avoid collision with workspace owner / property owner); workflow only |
+| `pipeline_stage`         | text                   | yes  | —                              | ≤50; reserved for future kanban |
+| `last_activity_at`       | timestamptz            | yes  | —                              | denormalized; future activity gate |
+| `created_at`             | timestamptz            | no   | `now()`                        | **immutable** |
+| `updated_at`             | timestamptz            | no   | `now()`                        | |
+| `created_by`             | uuid                   | yes  | —                              | **immutable** after insert |
+| `updated_by`             | uuid                   | yes  | —                              | |
+| `deleted_at`             | timestamptz            | yes  | —                              | |
+| `deleted_by`             | uuid                   | yes  | —                              | |
+| `purge_after`            | timestamptz            | yes  | —                              | trigger-set |
 
 Constraints:
-- UNIQUE `(workspace_id, contact_id) WHERE deleted_at is null` — one active customer record per contact per workspace
+- UNIQUE `(workspace_id, contact_id) WHERE deleted_at is null`
 - Trigger: `contact_id`'s workspace must equal `customers.workspace_id`
-- Trigger: if `assigned_to is not null`, that user must be a member of `workspace_id` (via `private._internal_is_workspace_member`). Same for `owner_user_id`. Enforced at write time only — membership loss does **not** retroactively null the field; it is a soft signal handled by the UI later.
+- Trigger: `assigned_to` and `account_owner_user_id`, when not null, must be workspace members (write-time only; membership loss does not retroactively null fields)
 
 Indexes:
 - `(workspace_id, status) WHERE deleted_at is null`
@@ -110,21 +119,17 @@ Indexes:
 - `(workspace_id, deleted_at)` for trash listing
 - `(contact_id)` for reverse lookup
 
-### 2.3 `customer_status` enum
-
-Lifecycle, ordered by intent. Final set TBD in §9 Q3; proposed:
+### 2.3 `customer_status` enum (proposed)
 
 ```
-lead_new          -- just captured, untouched
-lead_contacted    -- outreach attempted
-lead_qualified    -- meets ICP
-lead_unqualified  -- explicitly disqualified (kept for analytics)
-customer_active   -- has an active relationship / deal / property mandate
-customer_inactive -- past customer, no current engagement
-archived          -- explicitly archived by user (separate from soft-delete)
+lead_new
+lead_contacted
+lead_qualified
+lead_unqualified
+customer_active
+customer_inactive
+archived
 ```
-
-Not in enum (handled elsewhere): `deleted` (use `deleted_at`), `do_not_contact` (will be a separate boolean on `contacts`, deferred to consent micro-gate).
 
 ### 2.4 `customer_source` enum
 
@@ -136,267 +141,326 @@ referral
 phone_inbound
 walk_in
 import
-marketplace        -- e.g. sahibinden, hepsiemlak (real-estate-flavored but generic enough)
+marketplace
 social_media
 partner
 ```
 
-`channel` (text) carries the specific sub-channel (campaign id, marketplace listing id, referrer name).
+`channel` (text) carries sub-channel detail.
 
 ---
 
 ## 3. RLS model
 
-RLS enabled on **both** tables. **Platform admin is NOT in any CRM policy.** This is the key Gate 3 invariant.
+RLS enabled on **both** tables. **Platform admin is NOT in any CRM policy.**
 
-### 3.1 `contacts` policies
+### 3.1 `contacts` policies (Gate 3 v2)
 
 - `contacts_select`: `to authenticated using ( deleted_at is null and public.current_user_is_workspace_member(workspace_id) )`
-- `contacts_select_trash`: `to authenticated using ( deleted_at is not null and public.current_user_has_min_workspace_role(workspace_id, 'admin') )` — only workspace admins/owners see trash.
-- `contacts_insert`: `to authenticated with check ( public.current_user_has_min_workspace_role(workspace_id, 'agent') and created_by = auth.uid() )`
-- `contacts_update`: `to authenticated using ( deleted_at is null and public.current_user_has_min_workspace_role(workspace_id, 'agent') ) with check ( public.current_user_has_min_workspace_role(workspace_id, 'agent') and updated_by = auth.uid() )`
-- **No DELETE policy.** Hard delete is not available to clients. Soft-delete is an UPDATE that sets `deleted_at`; restore is an UPDATE that clears it. Both require ≥ admin (see §5).
+- `contacts_select_trash`: `to authenticated using ( deleted_at is not null and public.current_user_has_min_workspace_role(workspace_id, 'admin') )`
+- **No INSERT / UPDATE / DELETE policies for `authenticated`.** All writes go through reviewed server functions running with service-role (`supabaseAdmin`), which bypass RLS but emit `app_events` via `recordEventBestEffort`.
 
 ### 3.2 `customers` policies
 
-Same shape as `contacts`:
 - `customers_select`: member, not trashed
 - `customers_select_trash`: workspace admin, trashed
-- `customers_insert`: ≥ agent, `created_by = auth.uid()`
-- `customers_update`: ≥ agent, not trashed
-- **No DELETE policy.**
+- **No INSERT / UPDATE / DELETE policies.**
 
-### 3.3 What's intentionally NOT in the policies
+### 3.3 Grants
 
-- ❌ `OR public.current_user_is_platform_admin()` — explicitly excluded per Gate 3 brief. Platform admin uses service-role + audited admin endpoints (future gate) for support access; they do not silently appear in workspace listings.
-- ❌ `assigned_to = auth.uid()` as a gating clause. Assignment is **workflow**, not authorization. A workspace member sees all workspace contacts/customers regardless of assignment.
-- ❌ Viewer-write. Viewers (`workspace_role = 'viewer'`) can SELECT but not INSERT/UPDATE.
+- `grant select on public.contacts, public.customers to authenticated`
+- **No** `insert/update/delete` grants to `authenticated` or `anon`.
+- Service-role retains full access (used only by server functions).
 
-### 3.4 Role matrix
+### 3.4 What is intentionally NOT in policies
 
-| role     | select active | select trash | insert | update | trash (soft-delete) | restore | hard delete |
-|----------|---------------|--------------|--------|--------|---------------------|---------|-------------|
-| viewer   | ✅            | ❌           | ❌     | ❌     | ❌                  | ❌      | ❌          |
-| agent    | ✅            | ❌           | ✅     | ✅     | ❌                  | ❌      | ❌          |
-| admin    | ✅            | ✅           | ✅     | ✅     | ✅                  | ✅      | ❌          |
-| owner    | ✅            | ✅           | ✅     | ✅     | ✅                  | ✅      | ❌          |
-| platform admin | ❌ (by design) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ (only via audited future workflow) |
+- ❌ `OR public.current_user_is_platform_admin()` — explicitly excluded. Platform admin support access will be a future audited server function logged to `platform_admin_audit`.
+- ❌ `assigned_to = auth.uid()` as authorization. Assignment is workflow.
+- ❌ Any client write policy. Audit cannot be bypassed because clients cannot write.
+
+### 3.5 Role matrix (effective)
+
+| role           | read active | read trash | create | update | trash | restore | hard delete |
+|----------------|-------------|------------|--------|--------|-------|---------|-------------|
+| viewer         | ✅ (RLS)    | ❌         | ❌     | ❌     | ❌    | ❌      | ❌          |
+| agent          | ✅          | ❌         | ✅ (server fn) | ✅ (server fn) | ❌ | ❌ | ❌ |
+| admin          | ✅          | ✅         | ✅ (server fn) | ✅ (server fn) | ✅ (server fn) | ✅ (server fn) | ❌ |
+| owner          | ✅          | ✅         | ✅              | ✅              | ✅              | ✅              | ❌ |
+| platform admin | ❌ (by design) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+
+Server functions enforce these role checks **before** mutating; RLS denies all direct writes regardless.
 
 ---
 
-## 4. Helper functions
-
-Add **two** small SECURITY DEFINER helpers in `private` with `public` wrappers, matching Gate 1 conventions.
+## 4. Helper functions and triggers
 
 ### 4.1 `private._internal_contact_in_workspace(_contact_id uuid, _workspace_id uuid) returns boolean`
 
-Used by the cross-workspace integrity trigger on `customers` (ensures `customers.contact_id` belongs to the same `workspace_id`). SQL `stable`, `security definer`, `search_path = ''`. Returns true iff a contact row exists with that id and workspace_id and `deleted_at is null`.
+`security definer`, `stable`, `search_path = ''`. True iff a `contacts` row exists with that id, workspace, and `deleted_at is null`. Used by `customers` integrity trigger.
 
-### 4.2 `private._internal_user_is_active_workspace_member(_user_id uuid, _workspace_id uuid) returns boolean`
+### 4.2 `private._internal_tr_fold(text) returns text`
 
-Thin alias that re-uses existing `private._internal_is_workspace_member`. Listed so the assignment trigger has a clear named dependency. May be skipped if we just call the existing helper directly — TBD in §9 Q4.
+`immutable`. Turkish-fold + lower; see §6.
 
 ### 4.3 Triggers (not exposed)
 
-- `contacts_set_audit_fields_biud` — sets `updated_at = now()`, `updated_by = auth.uid()` on UPDATE; on INSERT sets `created_at`, `created_by`. Bypassed (`created_by` may stay NULL) when run by service-role with no JWT.
-- `contacts_search_refresh_biud` — recomputes `display_name` (if not provided), `search_tsv`, `search_normalized`. See §6.
-- `customers_set_audit_fields_biud` — same as above.
-- `customers_validate_contact_workspace_biud` — calls `private._internal_contact_in_workspace`; raises if mismatch.
-- `customers_validate_assignment_biud` — verifies `assigned_to` / `owner_user_id` are workspace members.
-- Trash guards on both tables: forbid UPDATE that would change `deleted_at` unless caller has ≥ admin (enforced in trigger because RLS UPDATE policy can't distinguish "edit fields" vs "trash"). See §5.
+On `contacts`:
+- `contacts_compute_display_name_biud` — BEFORE INSERT/UPDATE: overwrites `NEW.display_name` from `first_name`/`last_name`/`company_name` (rules in §4.4). Trigger ignores any value caller supplied.
+- `contacts_set_audit_fields_biud` — sets `updated_at = now()`, `updated_by = auth.uid()` on UPDATE; on INSERT stamps `created_at`, `created_by`.
+- `contacts_immutability_bu` — BEFORE UPDATE: raises if any of `id`, `workspace_id`, `created_at`, `created_by` change.
+- `contacts_search_refresh_biud` — recomputes `search_tsv`, `search_normalized`.
+- `contacts_block_trash_with_active_customer_bu` — BEFORE UPDATE: if `OLD.deleted_at is null and NEW.deleted_at is not null`, raise if `exists (select 1 from public.customers where contact_id = NEW.id and workspace_id = NEW.workspace_id and deleted_at is null)`.
+- `contacts_trash_state_guard_bu` — BEFORE UPDATE: if `deleted_at` toggles (either direction) OR `purge_after` changes, the caller must be service-role (`auth.uid() is null`). Direct authenticated callers are blocked even if a future grant slipped through. Server functions perform admin role check before the UPDATE.
+- `contacts_validate_purge_after_biud` — `purge_after` must be `> coalesce(deleted_at, now())`.
+
+On `customers`:
+- `customers_set_audit_fields_biud`
+- `customers_immutability_bu` — BEFORE UPDATE: raises if any of `id`, `workspace_id`, `contact_id`, `created_at`, `created_by` change.
+- `customers_validate_contact_workspace_biud` — `_internal_contact_in_workspace`.
+- `customers_validate_assignment_biud` — `assigned_to` / `account_owner_user_id` must be workspace members at write time.
+- `customers_trash_state_guard_bu` — same posture as contacts (service-role-only `deleted_at`/`purge_after` toggles).
+- `customers_validate_purge_after_biud`.
+
+### 4.4 `display_name` compute rules
+
+- `kind = 'person'`: `display_name := nullif(trim(coalesce(first_name,'') || ' ' || coalesce(last_name,'')), '')`. If still null, fall back to `company_name`. If still null, raise (caught by the NOT NULL + length CHECK).
+- `kind = 'company'`: `display_name := company_name`.
+- Caller-supplied `display_name` is always overwritten. A future gate may introduce `display_name_override` if a manual-naming use case appears; not in scope here.
 
 ---
 
 ## 5. Soft-delete / trash approach
 
-- `deleted_at` / `deleted_by` / `purge_after` on both tables.
-- "Trash" = `deleted_at is not null`.
-- Active-list policies filter `deleted_at is null`. Trash-list policies require admin.
-- **No client DELETE.** Soft-delete is a normal UPDATE, but a BEFORE UPDATE trigger checks: if `OLD.deleted_at is null and NEW.deleted_at is not null` (trashing), or `OLD.deleted_at is not null and NEW.deleted_at is null` (restoring), require `public.current_user_has_min_workspace_role(workspace_id, 'admin')` OR service-role (no `auth.uid()`).
-- `purge_after` is set by server logic, not client. Hard-delete is a future server-only workflow (already referenced in `docs/gate1-future-deletion-workflow.md`); Gate 3 does not implement it.
-- Customers trash is independent of contacts trash. Trashing a contact does NOT auto-trash customers; we surface it in UI later. Trashing must not violate the unique `(workspace_id, contact_id) where deleted_at is null` constraint — trashing the customer frees that slot for a new active customer record, which is the desired behavior.
+- `deleted_at`, `deleted_by`, `purge_after` on both tables; semantics in §4.3.
+- **All trash/restore goes through server functions** (`contact.trash`, `contact.restore`, `customer.trash`, `customer.restore`). The triggers in §4.3 make direct authenticated UPDATEs impossible (no UPDATE policy + state guard).
+- Server functions enforce role ≥ admin, set `deleted_by = auth.uid()`, set `purge_after = now() + interval '<TBD>'`, and call `recordEventBestEffort`.
+- **Trashing a contact is blocked if any active customer references it.** Trigger raises; server fn surfaces a typed error to the client. No auto-cascade.
+- No hard delete in Gate 3. Future workflow is referenced in `docs/gate1-future-deletion-workflow.md`.
 
 ---
 
 ## 6. Search strategy (Turkish names / phones / emails)
 
-Turkish search is the hard part: `İ/i/I/ı`, `Ş/ş`, `Ğ/ğ`, `Ü/ü`, `Ö/ö`, `Ç/ç`. Postgres `lower()` is locale-broken for Turkish in the default collation; `İ`→`i̇` (with combining mark). We use a two-layer approach.
+### 6.1 Layer A — `tsvector`
 
-### 6.1 Layer A — `tsvector` for tokenized prefix search
+`search_tsv = to_tsvector('simple', coalesce(display_name,'') || ' ' || coalesce(company_name,'') || ' ' || coalesce(primary_email::text,'') || ' ' || coalesce(primary_phone_e164,''))`. Notes intentionally excluded (notes column does not exist).
 
-- `search_tsv` = `to_tsvector('simple', coalesce(display_name,'') || ' ' || coalesce(company_name,'') || ' ' || coalesce(primary_email,'') || ' ' || coalesce(primary_phone_e164,''))`
-- Use `'simple'` config (not `'turkish'`) to avoid stemming surprises on proper nouns. Query with `plainto_tsquery('simple', q)` + `:*` for prefix.
+### 6.2 Layer B — folded + `pg_trgm`
 
-### 6.2 Layer B — folded text + `pg_trgm` for fuzzy / accent-insensitive
+`search_normalized = private._internal_tr_fold(...)` over the same fields plus a digits-only copy of phone. GIN trigram index supports `ILIKE` and similarity queries.
 
-- `search_normalized` = lowercased Turkish-folded concat of name + email + phone-digits. Folding rules:
-  - `İ`→`i`, `I`→`i`, `ı`→`i`, `Ş`→`s`, `ş`→`s`, `Ğ`→`g`, `ğ`→`g`, `Ü`→`u`, `ü`→`u`, `Ö`→`o`, `ö`→`o`, `Ç`→`c`, `ç`→`c`
-  - then `lower()`
-  - strip all non-alphanumeric from a phone-only copy and append (so `+90 532 ...` is also searchable as digit-run)
-- Implemented in a SQL function `private._internal_tr_fold(text) returns text` (immutable). Trigger writes it on insert/update.
-- GIN trigram index on `search_normalized` → supports `ILIKE '%...%'` and `% similarity` queries.
-- Query path (server-side later): fold input the same way, do `search_normalized ILIKE '%' || folded || '%'`.
+Folding: `İ/I/ı → i`, `Ş/ş → s`, `Ğ/ğ → g`, `Ü/ü → u`, `Ö/ö → o`, `Ç/ç → c`, then `lower()`.
 
 ### 6.3 Phone
 
-- Always store E.164 in `primary_phone_e164`. Search either by exact match (cheap index hit) or via `search_normalized` (because we appended the digit run).
-- Server normalizes input before storing; client never sets `primary_phone_e164` directly. Decision on normalizer (libphonenumber-js vs hand-rolled TR-only) → §9 Q5.
+Always stored E.164; server normalizes input.
 
 ### 6.4 Email
 
-- Stored in `citext` so case-insensitive equality is free. Also included in `search_normalized`.
+`citext` (case-insensitive equality); also folded into `search_normalized`.
 
 ---
 
-## 7. `app_events` integration
+## 7. Server functions (Gate 3 surface)
 
-Extend the `event_type` CHECK on `public.app_events` (currently storage-only). Two options in §9 Q6:
+All under `src/lib/` as `*.functions.ts` + `*.server.ts` per the Gate 2B layering convention. All use `requireSupabaseAuth`. All call `recordEventBestEffort` after the DB mutation.
 
-- **Option A (preferred):** add new event_type values directly to the existing CHECK constraint.
-- **Option B:** drop the CHECK and replace with an allow-list table.
+- `contact.create`
+- `contact.update`
+- `contact.trash`
+- `contact.restore`
+- `customer.create`
+- `customer.update`
+- `customer.changeStatus`
+- `customer.assign`
+- `customer.trash`
+- `customer.restore`
 
-Either way, Gate 3 will introduce these event types:
+Common contract:
+- Validate input with Zod (no PII echoed in error messages).
+- Resolve `workspace_id` from the input and assert caller membership / role via the existing Gate 1 helpers.
+- Mutate via `supabaseAdmin` (service-role) so triggers run with `auth.uid() is null` and the trash-state-guard accepts the toggle.
+- For `*.update` server fns, server explicitly excludes immutable columns from the update payload — defense in depth on top of the trigger.
+- Emit one `app_events` row via `recordEventBestEffort` with allow-listed metadata (§8). Metadata never contains names, emails, phones, addresses, notes.
 
-| event_type                  | subject_type | metadata keys (allow-listed)                                    | issuer | strictness |
-|-----------------------------|--------------|------------------------------------------------------------------|--------|------------|
-| `contact.created`           | `contact`    | `kind`                                                           | server fn | best-effort |
-| `contact.updated`           | `contact`    | `changed_fields` (array of column names; **never values**)       | server fn | best-effort |
-| `contact.trashed`           | `contact`    | `reason` (enum: `user_request`, `merge`, `duplicate`, `other`)   | server fn | best-effort |
-| `contact.restored`          | `contact`    | —                                                                 | server fn | best-effort |
-| `customer.created`          | `customer`   | `status`, `source`, `contact_id`                                 | server fn | best-effort |
-| `customer.updated`          | `customer`   | `changed_fields`                                                 | server fn | best-effort |
-| `customer.status_changed`   | `customer`   | `from_status`, `to_status`                                       | server fn | best-effort |
-| `customer.assigned`         | `customer`   | `from_assignee`, `to_assignee`                                   | server fn | best-effort |
-| `customer.trashed`          | `customer`   | `reason`                                                         | server fn | best-effort |
-| `customer.restored`         | `customer`   | —                                                                 | server fn | best-effort |
+---
+
+## 8. `app_events` integration
+
+Extend the existing `event_type` CHECK on `public.app_events` (Option A). Allow-list table (Option B) deferred.
+
+| event_type                | subject_type | metadata keys (allow-listed)                          | issuer    | strictness  |
+|---------------------------|--------------|--------------------------------------------------------|-----------|-------------|
+| `contact.created`         | `contact`    | `kind`                                                 | server fn | best-effort |
+| `contact.updated`         | `contact`    | `changed_fields` (column names only)                   | server fn | best-effort |
+| `contact.trashed`         | `contact`    | `reason` (enum)                                        | server fn | best-effort |
+| `contact.restored`        | `contact`    | —                                                      | server fn | best-effort |
+| `customer.created`        | `customer`   | `status`, `source`, `contact_id`                       | server fn | best-effort |
+| `customer.updated`        | `customer`   | `changed_fields`                                       | server fn | best-effort |
+| `customer.status_changed` | `customer`   | `from_status`, `to_status`                             | server fn | best-effort |
+| `customer.assigned`       | `customer`   | `from_assignee`, `to_assignee`                         | server fn | best-effort |
+| `customer.trashed`        | `customer`   | `reason`                                               | server fn | best-effort |
+| `customer.restored`       | `customer`   | —                                                      | server fn | best-effort |
 
 Rules:
-- **No PII in metadata.** Never log names, emails, phones, notes. Only IDs, enums, and column-name lists.
-- All events go through `recordEventBestEffort` (per Gate 2B taxonomy). No bearer credentials are issued in CRM flows yet, so `recordEventStrict` is not needed in Gate 3.
-- `actor_user_id` = `auth.uid()`; `workspace_id` = the record's workspace.
+- **No PII** (no names, emails, phones, notes, addresses) in metadata. Only IDs, enums, and column-name lists.
+- Best-effort is acceptable because **clients cannot write CRM tables**, so direct DML cannot bypass audit. Bearer credentials are not issued in Gate 3, so `recordEventStrict` is not required.
+- `actor_user_id = auth.uid()`, `workspace_id = record.workspace_id`.
 
 ---
 
-## 8. Test plan
+## 9. Test plan
 
-All tests run in dev only, via the existing Vitest harness (`src/lib/tests/`).
+Vitest harness (`src/lib/tests/`), dev only.
 
-### 8.1 RLS — visibility (G3-T1..T12)
+### 9.1 RLS — read visibility
 
-- T1: agent in ws A inserts contact → visible to themself
-- T2: agent in ws A inserts contact → invisible to member of ws B
-- T3: viewer in ws A → can SELECT, cannot INSERT, cannot UPDATE
-- T4: agent in ws A → can INSERT and UPDATE active rows
-- T5: anon → 0 rows for SELECT, denied for INSERT/UPDATE
-- T6: platform admin (with no membership in ws A) → **0 rows visible** from `contacts`/`customers` in ws A. This is the critical Gate 3 invariant.
-- T7: trash row not visible via default `contacts_select` to agent
-- T8: trash row visible via `contacts_select_trash` to workspace admin
-- T9: trash row NOT visible via `contacts_select_trash` to agent (insufficient role)
-- T10: viewer cannot see trash
-- T11–T12: same matrix for `customers`
+- T1 agent in ws A creates contact via server fn → visible to themself.
+- T2 agent in ws A → invisible to member of ws B.
+- T3 viewer in ws A → SELECT only.
+- T4 anon → 0 rows.
+- T5 **platform admin (not a member) → 0 rows for contacts and customers in ws A.** Critical invariant.
+- T6 trash row not visible via `*_select` to agent.
+- T7 trash row visible via `*_select_trash` to admin; not to agent or viewer.
 
-### 8.2 RLS — writes (G3-T13..T22)
+### 9.2 Direct client writes are denied
 
-- T13: insert with `created_by != auth.uid()` → denied (WITH CHECK)
-- T14: update without bumping `updated_by = auth.uid()` → denied
-- T15: client `DELETE` on contacts → denied (no policy)
-- T16: agent attempts to set `deleted_at` → trigger raises (needs admin)
-- T17: admin sets `deleted_at` → success, `deleted_by` set
-- T18: admin restores (`deleted_at = null`) → success
-- T19: agent attempts to set `purge_after` → denied
-- T20: customer insert with `contact_id` from another workspace → trigger raises
-- T21: customer insert with `assigned_to` who is not a workspace member → trigger raises
-- T22: unique `(workspace_id, contact_id) where deleted_at is null` — second active customer for same contact → constraint violation; after trashing the first, second insert succeeds
+- T8 authenticated client `INSERT` on `contacts` → denied (no policy).
+- T9 authenticated client `UPDATE` on `contacts` → denied.
+- T10 authenticated client `DELETE` on `contacts` → denied.
+- T11–T13 same for `customers`.
+- T14 service-role bypasses RLS (sanity check; used only by server fns).
 
-### 8.3 Search (G3-T23..T32)
+### 9.3 Server functions emit audit
 
-- T23: insert contact "İrem Şahin" → search "irem sahin" hits
-- T24: search "IREM" hits same contact
-- T25: search "şahin" and "sahin" both hit
-- T26: insert contact with phone `+905321234567` → search `0532 123 45 67` hits (via digit folding)
-- T27: search by partial email prefix `ire` hits
-- T28: company contact "Çiğdem Gayrimenkul A.Ş." → search "cigdem" hits
-- T29: tsv prefix `sah:*` hits "Şahin"
-- T30: trashed contacts excluded from active search
-- T31: search scoped to workspace (no leak across workspaces)
-- T32: trigram similarity finds "Mehemt" → "Mehmet" within threshold (decision on threshold deferred; just verify the index is used via `EXPLAIN`)
+- T15 `contact.create` inserts row AND emits `contact.created` with allow-listed metadata only.
+- T16 `contact.update` emits `contact.updated` with `changed_fields` (column names, no values).
+- T17 `customer.changeStatus` emits `customer.status_changed` with `from_status`/`to_status`.
+- T18 `customer.assign` emits `customer.assigned` with `from_assignee`/`to_assignee`.
+- T19 `*.trash` / `*.restore` emit corresponding events.
+- T20 Regex assertion: no metadata row contains names, emails, phones, notes, or address-like strings.
 
-### 8.4 Audit events (G3-T33..T40)
+### 9.4 Trash/restore behavior
 
-- T33–T40: every server function emits the right event_type, correct workspace/actor, only allow-listed metadata keys, and **no PII strings appear in the row** (assert by regex on the JSON).
+- T21 Agent calls `contact.trash` → server fn rejects (role < admin).
+- T22 Admin calls `contact.trash` with no referencing active customer → success; `deleted_by`, `purge_after` set.
+- T23 Admin calls `contact.trash` while an active customer references it → **rejected** (trigger raises; server fn returns typed error).
+- T24 Admin trashes the customer, then trashes the contact → success.
+- T25 Admin calls `contact.restore` → success, `deleted_at = null`.
+- T26 Agent calls `customer.trash`/`restore` → rejected.
 
-### 8.5 Constraints (G3-T41..T48)
+### 9.5 Immutability
 
-- T41: `display_name` length 0 → rejected
-- T42: bad email format → rejected
-- T43: bad phone format (not E.164) → rejected
-- T44: `kind='person'` with no name fields → rejected
-- T45: `kind='company'` with null `company_name` → rejected
-- T46: status not in enum → rejected
-- T47: source not in enum → rejected
-- T48: `purge_after < deleted_at` → trigger raises
+- T27 Update attempting to change `workspace_id` on contacts → trigger raises.
+- T28 Update attempting to change `id` / `created_at` / `created_by` on contacts → trigger raises.
+- T29 Update attempting to change `customers.contact_id` → trigger raises.
+- T30 Update attempting to change `customers.workspace_id` / `id` / `created_at` / `created_by` → trigger raises.
+- T31 Client attempt to set `purge_after` (even if a write policy existed) → trash-state-guard raises.
 
-### 8.6 Linter & posture
+### 9.6 `display_name` compute
 
-- Run `supabase linter` after migration; expect 0 new findings.
-- Re-run Gate 2 storage import-boundary tests to confirm no regressions.
+- T32 Insert person with `first_name='İrem'`, `last_name='Şahin'`, `display_name='HACKED'` → stored `display_name = 'İrem Şahin'`.
+- T33 Update person `last_name` → `display_name` recomputed automatically.
+- T34 Company insert with `company_name='Çiğdem A.Ş.'`, `display_name='x'` → stored = `'Çiğdem A.Ş.'`.
 
----
+### 9.7 Cross-workspace and assignment integrity
 
-## 9. Open questions (must answer before writing SQL)
+- T35 `customer.create` with `contact_id` from another workspace → rejected.
+- T36 `customer.assign` with non-member user → rejected.
+- T37 Unique `(workspace_id, contact_id) where deleted_at is null` enforced; trash → new active insert succeeds.
 
-1. **`pg_trgm` & `citext` extensions.** Gate 1 `0001_extensions_and_schemas.sql` should be checked. If `pg_trgm` and `citext` are not already enabled, Gate 3 will add `create extension if not exists` for both, in the `extensions` schema, in a leading sub-migration. Confirm this is OK.
-2. **`contacts` vs separate `companies` table.** Proposal merges person+company into one `contacts` table with a `kind` discriminator. Alternative is two tables (`contacts`, `companies`) and a join (`contact_company_links`). Confirm the single-table approach.
-3. **`customer_status` enum values.** Confirm the §2.3 list, or trim/extend.
-4. **Helper #4.2 redundancy.** Skip `_internal_user_is_active_workspace_member` and call existing `_internal_is_workspace_member` directly? Default = skip.
-5. **Phone normalizer.** Server-side normalization choice:
-   - (a) `libphonenumber-js` (bundle cost ~140 KB, correct globally), OR
-   - (b) hand-rolled TR-only normalizer (`+90` default, strip non-digits, validate length).
-   Default proposal = (b) for now, with a TODO to switch to (a) when we go multi-region.
-6. **`app_events.event_type` allow-list mechanism.** Option A (extend CHECK) vs Option B (allow-list table). Default = A — minimal change, matches current Gate 2 posture.
-7. **`owner_user_id` on `customers`.** Keep it now, or defer until we actually have an "owner ≠ assignee" workflow? Default proposal = keep the column NULL-able and don't expose it in UI yet; cheaper than adding it later.
-8. **Soft-delete cascade.** When a contact is trashed, should related active customers be auto-trashed? Default proposal = **no auto-cascade**; surface a warning in UI later and let the user trash the customer explicitly. Confirm.
-9. **`do_not_contact` / consent flags.** Out of scope for Gate 3? Default = yes, out of scope; goes in a later "consent & communication preferences" micro-gate.
-10. **Platform-admin access path.** Confirm that platform-admin CRM access will go through a **future** audited server function (logged to `platform_admin_audit`) rather than any RLS escape hatch. Gate 3 ships with **zero** platform-admin visibility into CRM data.
+### 9.8 Search
+
+- T38 "İrem Şahin" → matches "irem sahin", "IREM", "şahin", "sahin".
+- T39 Phone `+905321234567` → matches `0532 123 45 67` (digit folding).
+- T40 Email prefix `ire` → matches.
+- T41 Trashed contacts excluded from active search.
+- T42 Search scoped to workspace; no cross-workspace leak.
+- T43 `EXPLAIN` confirms trigram index used for ILIKE.
+
+### 9.9 Schema / posture invariants
+
+- T44 `information_schema.columns` shows **no `notes` column** on `contacts`.
+- T45 `pg_extension` shows `citext` and `pg_trgm` installed in `extensions` schema.
+- T46 `pg_indexes` shows the GIN trigram index on `contacts.search_normalized`.
+- T47 No `OR current_user_is_platform_admin()` substring in any `contacts`/`customers` policy (asserted via `pg_policies`).
+- T48 `supabase linter` reports 0 new findings.
+- T49 Gate 2 import-boundary and storage tests still pass.
 
 ---
 
-## 10. Risks & mitigations
+## 10. Open questions (must answer before SQL)
+
+Resolved by Codex review:
+- ~~Q1 extensions:~~ Gate 3 will explicitly `create extension if not exists citext / pg_trgm with schema extensions;` in a leading sub-migration. UUIDs use `extensions.gen_random_uuid()`.
+- ~~Q2 contacts vs companies:~~ keep single table with `kind`.
+- ~~Q4 helper redundancy:~~ skip `_internal_user_is_active_workspace_member`; reuse existing helper.
+- ~~Q6 app_events allow-list:~~ extend CHECK (Option A).
+- ~~Q7 owner_user_id:~~ keep, rename to `account_owner_user_id`.
+- ~~Q8 trash cascade:~~ no auto-cascade; trashing contact with active customer is **blocked**.
+- ~~Q9 consent flags:~~ deferred.
+- ~~Q10 platform admin:~~ zero CRM RLS visibility; future audited server fn only.
+
+Still open:
+1. **Q3 `customer_status` enum values.** Confirm the §2.3 list, or trim/extend.
+2. **Q5 Phone normalizer.** (a) `libphonenumber-js` (~140 KB) vs (b) hand-rolled TR-only. Default = (b) for now.
+3. **`citext` type reference.** Confirm whether to reference `extensions.citext` directly in column DDL, or wrap in a `public` domain. Default: reference `extensions.citext` and set `search_path` accordingly in migrations.
+4. **`purge_after` interval default.** What grace period for both tables? (e.g. `interval '30 days'`.) Needed before `*.trash` server fn is implemented.
+5. **`contact.trash` reason enum values.** Proposed: `user_request`, `merge`, `duplicate`, `other`. Confirm.
+
+---
+
+## 11. Risks & mitigations
 
 | risk | mitigation |
 |------|------------|
-| Platform admin accidentally gets CRM visibility via copy-pasted policy template | Explicit Gate 3 test T6; PR checklist item; this README's §3.3 |
-| Turkish case-folding wrong → search misses for "İrem" | Custom `_internal_tr_fold` + trigram index; tests T23–T28 |
-| Cross-workspace contact reuse via `customers.contact_id` | `_internal_contact_in_workspace` trigger; test T20 |
-| Assignment used as authorization in future code | Documented here (§3.3); future RLS PRs must not reference `assigned_to` in `using`/`with check` |
-| Hard delete leaked into client | No DELETE policy; trigger blocks `deleted_at` toggles for non-admin; tests T15–T18 |
-| PII leaked into `app_events.metadata` | Allow-listed keys per event type (§7); test T33–T40 asserts no PII regex match |
-| Soft-delete breaks unique customer constraint | Partial unique index `where deleted_at is null`; test T22 |
-| Future hard-delete workflow forgets `purge_after` semantics | `purge_after` already reserved; linked to `docs/gate1-future-deletion-workflow.md` |
-| Enum churn (`customer_status`) requires painful ALTER TYPE | Lock the set in §9 Q3 before applying; add new values via additive migrations only |
-| `search_tsv` / `search_normalized` triggers slow bulk inserts | Acceptable for foreseeable volume; revisit when bulk import gate lands |
+| Audit bypass via direct client DML | **No client write grants**; server fns are the only mutation path; T8–T13 enforce |
+| Platform admin accidentally gains CRM visibility | T5 + §3.4 + grep test T47 |
+| Turkish folding wrong | `_internal_tr_fold` + tests T38 |
+| Cross-workspace `customer.contact_id` | integrity trigger + T35 |
+| Assignment used as authorization later | documented (§3.4); no `assigned_to` in RLS |
+| Hard delete leaked | no DELETE policy/grant; no server fn |
+| PII in `app_events` | allow-listed metadata; T20 regex assertion |
+| `display_name` tampering | DB-computed trigger; T32–T34 |
+| Trash of referenced contact orphans customers | T23 — trash blocked when active customer exists |
+| Immutable identity columns mutated | immutability triggers + T27–T31 |
+| Notes added back accidentally | T44 schema assertion (no `notes` column) |
 
 ---
 
-## 11. Out of scope (explicit non-goals for Gate 3)
+## 12. Out of scope (Gate 3 non-goals)
 
-- ❌ Properties / listings tables
-- ❌ Deals / pipeline kanban behavior
-- ❌ Activities / notes / tasks tables
-- ❌ Tags
-- ❌ Merge / dedupe workflow
-- ❌ Bulk import
+- ❌ Properties / listings / deals / tasks / activities / notes
+- ❌ Tags, merge/dedupe, bulk import
 - ❌ Consent / DNC flags
 - ❌ Any UI
 - ❌ Billing, AI, PDF, admin panel, support UI
 - ❌ Storage policy changes
-- ❌ Hard-delete workflow (already deferred per `docs/gate1-future-deletion-workflow.md`)
-- ❌ Platform-admin CRM access path (separate audited gate later)
+- ❌ Hard-delete workflow
+- ❌ Platform-admin CRM access path
+- ❌ `display_name_override`
 
 ---
 
-**Next step:** answer §9 open questions. After approval, Gate 3 will be split into:
-- 3A — extensions + enums + tables + indexes + triggers
-- 3B — RLS policies + grants
-- 3C — `app_events` event_type extension + server functions for create/update/trash/restore (with audit)
-- 3D — runtime test suite G3-T1..T48
+**Next step:** answer the remaining open questions in §10. After approval, Gate 3 will be split into:
+- 3A — extensions + enums + tables + indexes
+- 3B — triggers (display_name, immutability, audit, integrity, trash-state-guard, search)
+- 3C — RLS policies + read-only grants
+- 3D — `app_events` CHECK extension + server functions (`contact.*`, `customer.*`)
+- 3E — runtime test suite G3-T1..T49
+
+---
+
+## Gate 3 v2 patch report
+
+Changes applied vs v1:
+1. CRM mutations moved entirely to server functions; client INSERT/UPDATE/DELETE grants removed. SELECT-only RLS for `authenticated`. (§3, §7)
+2. `contacts.notes` removed from schema and search payload; deferred to Notes/Activities gate. (§1.3, §2.1, §6.1, T44)
+3. `display_name` is DB-computed via trigger; caller value always overwritten. (§4.3, §4.4, T32–T34)
+4. Immutability triggers added for `contacts.{id, workspace_id, created_at, created_by}` and `customers.{id, workspace_id, contact_id, created_at, created_by}`. (§4.3, T27–T31)
+5. Trash blocked when active customer references contact. No auto-cascade. (§5, T23)
+6. Trash/restore are server-function-only; trash-state-guard trigger blocks any authenticated UPDATE of `deleted_at`/`purge_after`. (§4.3, §5, §7)
+7. Extensions made explicit (`citext`, `pg_trgm` in `extensions`); UUID generation schema-qualified. (§10 resolved Q1)
+8. `customers.owner_user_id` → `customers.account_owner_user_id`. (§2.2)
+9. `app_events` stays best-effort but documented as un-bypassable in Gate 3 because no client writes exist. (§8)
+10. Test plan expanded with T5, T8–T14, T15–T20, T23, T27–T31, T32–T34, T44, T47.
