@@ -598,7 +598,31 @@ Vitest harness (`src/lib/tests/`), dev only.
 - T77 If the migration is run against a DB where the constraint name differs (simulated by renaming first), it raises `gate3.app_events_check_name_drift` and does not create a second CHECK.
 - T78 PII-safe metadata: scanning all Gate 3 `app_events` rows produced during the test suite, no metadata field contains a name, email, phone number, address, or notes-shaped string (regex assertion; case-insensitive).
 
+### 9.14 Loaded-row authorization & cross-workspace spoof (v5)
+
+Personas: `userA` is admin of `wsA` only; `userB` is admin of `wsB` only. A `contactB` and `customerB` are seeded in `wsB` via direct service-role inserts in the fixture.
+
+- T79 `contact.update({ contact_id: contactB.id, workspace_id: wsA.id, ...patch })` called as `userA` → rejected with role-check failure against derived `wsB`; `contactB` row unchanged (assert by row hash / `updated_at`).
+- T80 `contact.trash({ contact_id: contactB.id, workspace_id: wsA.id })` called as `userA` → rejected; `contactB.deleted_at` still NULL.
+- T81 `contact.restore({ contact_id: contactB_trashed.id, workspace_id: wsA.id })` called as `userA` → rejected; row unchanged.
+- T82 `customer.update({ customer_id: customerB.id, workspace_id: wsA.id, ...patch })` as `userA` → rejected; row unchanged.
+- T83 `customer.changeStatus({ customer_id: customerB.id, workspace_id: wsA.id, to_status: 'won' })` as `userA` → rejected; status unchanged.
+- T84 `customer.assign({ customer_id: customerB.id, workspace_id: wsA.id, assigned_to: userA.id })` as `userA` → rejected; `assigned_to` unchanged.
+- T85 `customer.trash({ customer_id: customerB.id, workspace_id: wsA.id })` as `userA` → rejected; row unchanged.
+- T86 `customer.restore({ customer_id: customerB_trashed.id, workspace_id: wsA.id })` as `userA` → rejected; row unchanged.
+- T87 `customer.create({ contact_id: contactB.id, workspace_id: wsA.id, ... })` as `userA` → rejected (`gate3.workspace_id_mismatch` or role-check failure against derived `wsB`); no customer row created in either workspace.
+- T88 `customer.create({ contact_id: contactA.id, ... })` (no `workspace_id` supplied) as `userA` → succeeds; persisted `customers.workspace_id = contactA.workspace_id = wsA.id` (asserted by reload).
+- T89 `contact.restore({ contact_id: contactA_trashed.id })` as `userA` (admin in wsA) → succeeds; reloaded row has `deleted_at IS NULL AND deleted_by IS NULL AND purge_after IS NULL`; `updated_by = userA.id`.
+- T90 `customer.restore({ customer_id: customerA_trashed.id })` as `userA` → succeeds; reloaded row has `deleted_at IS NULL AND deleted_by IS NULL AND purge_after IS NULL`; `updated_by = userA.id`.
+- T91 `customer.restore({ customer_id: customerA_trashed.id })` where `contactA` is currently trashed → rejected with typed `gate3.contact_is_trashed`; customer row unchanged.
+- T92 Concurrent restore race: trash customer X, create active customer X' for same `(workspace_id, contact_id)`, then call `customer.restore({ customer_id: X.id })` from two parallel transactions where the trigger check passes in both due to timing. The transaction that loses the partial-UNIQUE 23505 surfaces typed `gate3.active_customer_already_exists` (mapped from SQLSTATE 23505) — not a raw Postgres error. Repeat N=20.
+- T93 Active-row invariant — INSERT: service-role INSERT of an active contact with `deleted_by = some_uuid` → AFTER trigger raises `gate3.active_row_invariant_violation`.
+- T94 Active-row invariant — UPDATE: service-role UPDATE that clears `deleted_at` but leaves `purge_after` non-NULL → raises `gate3.active_row_invariant_violation`. Same assertion for `customers`.
+- T95 Trashed-row invariant: service-role UPDATE that sets `deleted_at = now()` but leaves `deleted_by IS NULL` → raises (also caught by `*_validate_actor_fields_biud`, but T95 asserts the AFTER invariant fires too if BEFORE is bypassed). Service-role trash UPDATE with `purge_after = NULL` → raises `gate3.trashed_row_invariant_violation`.
+
 ---
+
+
 
 ## 10. Open questions — all resolved (v3)
 
