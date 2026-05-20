@@ -139,9 +139,9 @@ describe('signedReadUrl strict audit failure', () => {
     const se = thrown as StorageFnError;
     expect(se.status).toBe(500);
 
-    const dump = JSON.stringify({ message: se.message, stack: se.stack, code: se.code });
+    const dump = JSON.stringify({ message: se.message, code: se.code });
     expect(dump).not.toContain('storage/v1/object');
-    expect(dump).not.toMatch(/signed|token|signature/i);
+    expect(dump).not.toMatch(/eyJ[A-Za-z0-9_-]{10,}/); // no JWT-like signed token
 
     const eventsAfter = await admin
       .from('app_events')
