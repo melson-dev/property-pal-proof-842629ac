@@ -200,7 +200,7 @@ public.server_gate3_customer_change_status(
 ) returns jsonb
 ```
 
-**Locks:** `FOR UPDATE` on customer.
+**Locks:** `FOR UPDATE` on the customer row **only**. No contact lock.
 
 **Authorization:** `≥ agent` against derived workspace.
 
