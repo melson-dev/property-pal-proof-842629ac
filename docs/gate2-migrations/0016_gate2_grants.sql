@@ -3,10 +3,16 @@
 -- Consolidated grants/revokes for Gate 2 objects. Defensive: re-apply even if
 -- earlier files already set them, so the final posture is explicit.
 
--- app_events: no client write; SELECT governed by RLS only.
-revoke insert, update, delete on public.app_events from anon, authenticated;
--- (SELECT is mediated entirely by the policy on app_events.)
+-- app_events: stricter baseline (Codex). Revoke EVERYTHING from clients,
+-- then grant only SELECT to authenticated (RLS still gates which rows).
+-- anon has zero privilege on this table.
+revoke all on public.app_events from anon, authenticated;
 grant select on public.app_events to authenticated;
+
+-- storage.objects: defensive explicit client-DML revoke. Service-role bypasses
+-- RLS and remains the only writer; this just makes the client posture explicit
+-- and adds a belt-and-suspenders guarantee against accidental future grants.
+revoke insert, update, delete on storage.objects from anon, authenticated;
 
 -- storage_upload_intents: NO client access at all in Gate 2.
 revoke all on public.storage_upload_intents from anon, authenticated;

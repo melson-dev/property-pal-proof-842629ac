@@ -58,8 +58,11 @@ set search_path = ''
 as $$
 begin
   raise exception 'app_events is append-only';
-end
+end;
 $$;
+
+revoke all on function private._internal_app_events_append_only()
+  from public, anon, authenticated;
 
 drop trigger if exists app_events_no_update on public.app_events;
 create trigger app_events_no_update
