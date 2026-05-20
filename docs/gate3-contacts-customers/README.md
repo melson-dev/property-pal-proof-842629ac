@@ -715,25 +715,26 @@ No open questions remain. Plan is ready for Codex final review before SQL.
 ### Final RLS posture
 - SELECT-only for `authenticated` on both tables (active rows for members; trash for ≥ admin).
 - **No** INSERT/UPDATE/DELETE policies. **No** write grants to `authenticated`/`anon`.
-- **No** `current_user_is_platform_admin()` in any CRM policy. Server functions also reject platform-admin-only callers (membership/role check required).
-- Triggers enforce immutability, **actor-field validation** (non-NULL on create/update/trash), trash-state-guard via `private._internal_is_service_context()` (not `auth.uid() is null`), trash-block-with-active-customer (with row lock), restore-uniqueness, integrity (with `FOR UPDATE` on referenced contact), display_name compute, timestamps, search refresh.
+- **No** `current_user_is_platform_admin()` in any CRM policy. Server functions also reject platform-admin-only callers; **authorization is bound to the loaded row's `workspace_id` (v5)**, not caller input.
+- Triggers enforce immutability, actor-field validation (non-NULL on create/update/trash), trash-state-guard via `private._internal_is_service_context()` (not `auth.uid() is null`), trash-block-with-active-customer (with row lock), restore-uniqueness, **active-row invariant (v5)**, integrity (with `FOR UPDATE` on referenced contact), display_name compute, timestamps, search refresh.
 
 ### Final `app_events` additions
-`contact.created`, `contact.updated`, `contact.trashed`, `contact.restored`, `customer.created`, `customer.updated`, `customer.status_changed`, `customer.assigned`, `customer.trashed`, `customer.restored` — all best-effort, allow-listed metadata, no PII. CHECK constraint migrated by named drop/recreate with drift assertion (§8.2).
+`contact.created`, `contact.updated`, `contact.trashed`, `contact.restored`, `customer.created`, `customer.updated`, `customer.status_changed`, `customer.assigned`, `customer.trashed`, `customer.restored` — all best-effort, allow-listed metadata, no PII. CHECK constraint migrated by named drop/recreate with drift assertion (§8.2). `workspace_id` recorded from the **loaded row**.
 
 ### Final test list
-G3-T1..T78 (§9). Adds v4 tests T50–T78 covering service-context helper (T50–T53), service-role mutations and explicit actor identity (T54–T63), contact-trash/customer-create race + restore uniqueness (T64–T68), platform-admin server-fn isolation (T69–T72), `app_events` CHECK migration including name-drift detection (T73–T77), and PII-safe metadata scan (T78).
+G3-T1..T95 (§9). v5 adds T79–T95 covering cross-workspace spoof on every non-create mutation (T79–T86), `customer.create` deriving workspace from contact row (T87–T88), restore cleanup of `deleted_at`/`deleted_by`/`purge_after` (T89–T90), `customer.restore` rejected when linked contact trashed (T91), concurrent 23505 mapping to typed `gate3.active_customer_already_exists` (T92), and active/trashed-row invariant triggers (T93–T95).
 
-### Remaining risks (post-v4)
+### Remaining risks (post-v5)
 - `extensions.citext` reference fails on this Supabase setup → mitigated by the documented fallback path: switch to `text` + normalized columns **before** SQL apply.
 - Server phone normalizer produces a false-negative E.164 → mitigated by always preserving `primary_phone_raw` and including digit-folded copy in search.
 - 30-day `purge_after` with no purge job → trashed rows accumulate; acceptable until the hardening gate ships the purge sweeper.
 - `customer_status` enum churn → additive-only ALTER TYPE in future gates.
-- `auth.role()` semantics in trigger context vary across Supabase versions → `_internal_is_service_context()` ORs `current_setting('request.jwt.claim.role', true)` with `auth.role()`; test T50 must pass against the actual deployed environment before 3B is merged.
+- `auth.role()` semantics in trigger context vary across Supabase versions → `_internal_is_service_context()` ORs `current_setting('request.jwt.claim.role', true)` with `auth.role()`; T50 must pass against the actual deployed environment before 3B is merged.
 - Lock-order regressions in future triggers that touch both `contacts` and `customers` → §4.3 documents the canonical order (contact → customers ordered by id); future triggers must follow it or the race tests (T64) will detect a deadlock.
+- A future server-function author forgets the §7.3 loaded-row rule and authorizes off caller input → cross-workspace spoof tests T79–T86 fail loudly in CI; §7.3 is the canonical reference.
 
 ### Readiness
-**Ready for Codex final review before SQL.** All v3 Codex feedback items addressed. No open questions. No deferred decisions blocking 3A.
+**Ready for Codex final review before SQL.** All v4 Codex feedback items addressed. No open questions. No deferred decisions blocking 3A.
 
 ---
 
