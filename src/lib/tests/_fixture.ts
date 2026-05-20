@@ -87,7 +87,7 @@ async function createPersona(label: string): Promise<Persona> {
 }
 
 async function createWorkspace(ownerUserId: string, name: string): Promise<{ id: string; slug: string }> {
-  const slug = `g2btest_${randomUUID().slice(0, 8)}`;
+  const slug = `ws_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
   const { data, error } = await admin
     .from('workspaces')
     .insert({ name, slug, owner_user_id: ownerUserId, is_personal: false } as never)
