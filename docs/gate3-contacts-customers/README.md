@@ -270,7 +270,7 @@ On `contacts`:
 - `contacts_validate_actor_fields_biud` — BEFORE INSERT: raises if `NEW.created_by is null` or `NEW.updated_by is null`. BEFORE UPDATE: raises if `NEW.updated_by is null`. If `OLD.deleted_at is null and NEW.deleted_at is not null` (trashing), raises if `NEW.deleted_by is null`. If `OLD.deleted_at is not null and NEW.deleted_at is null` (restoring), forces `NEW.deleted_by = null` and `NEW.purge_after = null`.
 - `contacts_immutability_bu` — BEFORE UPDATE: raises if any of `id`, `workspace_id`, `created_at`, `created_by` change.
 - `contacts_search_refresh_biud` — recomputes `search_tsv`, `search_normalized`.
-- `contacts_block_trash_with_active_customer_bu` — BEFORE UPDATE: if `OLD.deleted_at is null and NEW.deleted_at is not null`, takes `SELECT ... FOR UPDATE` over `public.customers` rows matching `(workspace_id, contact_id)` in a fixed order (by `id` asc) to align with the lock order taken by `customers_validate_contact_workspace_biud`, then raises typed error `gate3.contact_has_active_customer` if any row has `deleted_at is null`.
+- `contacts_block_trash_with_active_customer_bu` — BEFORE UPDATE: if `OLD.deleted_at is null and NEW.deleted_at is not null`, takes `SELECT ... FOR UPDATE` over `public.customers` rows matching `(workspace_id, contact_id)` in a fixed order (by `id` asc) to match the **global Gate 3 lock order: contact → customer (id asc)**, then raises typed error `gate3.contact_has_active_customer` if any row has `deleted_at is null`. The companion trigger `customers_validate_contact_workspace_*` is split into two bindings (BI and BU-restore only) — it does **not** fire on routine customer UPDATE / change_status / assign / trash, so those paths take no contact lock and cannot deadlock with concurrent `contact.trash`.
 - `contacts_trash_state_guard_bu` — BEFORE UPDATE: if `deleted_at` toggles (either direction) OR `purge_after` changes OR `deleted_by` changes, requires `private._internal_is_service_context() = true`. Otherwise raises typed error `gate3.trash_state_requires_service_context`. (Authenticated/anon callers are rejected even if a future grant slipped through.)
 - `contacts_validate_purge_after_biud` — when `deleted_at` is not null, `purge_after` must be `> deleted_at`; when `deleted_at` is null, `purge_after` must be null.
 
@@ -434,13 +434,15 @@ Canonical pseudocode for the loaded-row authorization rule. Every server functio
 3. Role check against `derived_workspace_id`: `update`/`changeStatus`/`assign` → ≥ `agent`; `trash` → ≥ `admin`.
 4. UPDATE with explicit actor fields.
 
-**`customer.restore({ customer_id })`**
-1. `SELECT id, workspace_id, contact_id, deleted_at FROM public.customers WHERE id = :customer_id FOR UPDATE` → null → `gate3.row_not_found`.
-2. `derived_workspace_id := row.workspace_id`. Input `workspace_id` rejected or must match.
-3. Role check ≥ `admin` against `derived_workspace_id`.
-4. `SELECT id, deleted_at FROM public.contacts WHERE id = row.contact_id AND workspace_id = derived_workspace_id FOR UPDATE`. If `deleted_at IS NOT NULL` → `gate3.contact_is_trashed`.
-5. UPDATE customer clearing `deleted_at` / `deleted_by` / `purge_after`, setting `updated_by`.
-6. Trigger `customers_validate_restore_uniqueness_bu` is the primary uniqueness guard. If a concurrent transaction commits first and triggers SQLSTATE `23505` on the partial UNIQUE index, the server fn catches and maps to typed `gate3.active_customer_already_exists`.
+**`customer.restore({ customer_id })`** — patched in v7 to **lock contact FIRST, then customer**, matching the global Gate 3 lock order (contact → customer). The previous v6 order (customer → contact) is forbidden because it inverts the order taken by `contact.trash` and would deadlock under concurrency.
+
+1. **Peek** `SELECT contact_id, workspace_id FROM public.customers WHERE id = :customer_id` WITHOUT a lock. Authorization is NOT performed on this snapshot. If null → `gate3.row_not_found`.
+2. **Lock contact FIRST:** `SELECT ... FROM public.contacts WHERE id = peek.contact_id FOR UPDATE`. Null → `gate3.contact_not_found`. `deleted_at IS NOT NULL` → `gate3.contact_is_trashed`.
+3. **Lock customer SECOND:** `SELECT ... FROM public.customers WHERE id = :customer_id FOR UPDATE`. Null → `gate3.row_not_found`.
+4. **Recheck under both locks:** `customer.contact_id` unchanged (immutable; defense in depth), `customer.workspace_id = contact.workspace_id` (else `gate3.contact_workspace_mismatch`), `customer.deleted_at IS NOT NULL` (else `gate3.row_not_trashed`).
+5. `derived_workspace_id := customer.workspace_id`. Caller-supplied `workspace_id` is advisory; reject on mismatch. Role check ≥ `admin` against `derived_workspace_id`.
+6. UPDATE customer clearing `deleted_at` / `deleted_by` / `purge_after`, setting `updated_by`.
+7. Trigger `customers_validate_restore_uniqueness_bu` is the primary uniqueness guard. If a concurrent transaction commits first and triggers SQLSTATE `23505` on the partial UNIQUE index, the RPC's `EXCEPTION WHEN unique_violation` catches and maps to typed `gate3.active_customer_already_exists`.
 
 All caller-supplied `workspace_id` values are advisory only. The authorization decision and the persisted `workspace_id` come from the loaded row (or, for `customer.create`, from the referenced contact row).
 
@@ -475,7 +477,7 @@ issues **two separate PostgREST requests in two separate transactions**. The row
 | `customer.changeStatus`   | `server_gate3_customer_change_status`              | loaded-row authorization + active/trash state           |
 | `customer.assign`         | `server_gate3_customer_assign`                     | loaded-row authorization + assignment membership check  |
 | `customer.trash`          | `server_gate3_customer_trash`                      | atomic state + actor validation                         |
-| `customer.restore`        | `server_gate3_customer_restore`                    | locks customer + contact, uniqueness, clears trash      |
+| `customer.restore`        | `server_gate3_customer_restore`                    | locks **contact then customer** (global lock order), rechecks state, uniqueness, clears trash |
 
 **Function categorization (per Codex):**
 - **A. Non-race-sensitive simple operations** — none in Gate 3. (No Gate 3 mutation qualifies; all are loaded-row-authorized.)

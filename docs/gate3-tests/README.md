@@ -165,6 +165,77 @@ All tests run against a **real Postgres** (no mocks for race tests). Persona fix
 - **S2** No `public.server_gate3_*` or `private._internal_gate3_*` body matches `/auth\.uid\s*\(/i` or `/public\.current_user_/i`. (Also asserted at apply time.)
 - **S3** RLS grep — no CRM policy text matches `current_user_is_platform_admin` or `_internal_is_platform_admin`.
 - **S4** Schema absence — `public.contacts.notes`, `public.customers.pipeline_stage`, `public.customers.last_activity_at` all absent.
+- **S5** Every `public.server_gate3_*` function returns `jsonb` (`pg_proc.prorettype = 'jsonb'::regtype`). No public wrapper exposes a `private.*` composite over the wire. Also asserted at apply time.
+
+## Patch v7 — Codex post-SQL/RPC review additions
+
+The following test cases extend the suite (G3-T102 … G3-T108) and the static-check
+list. They cover the v7 fixes (DO-block syntax, Gate 2 event-name correction,
+GET DIAGNOSTICS removal, lock-order overhaul, jsonb return type, extension-schema
+assertions).
+
+- **G3-T102 — SQL parseability smoke test (DO blocks).**
+  Scan every `docs/gate3-migrations/*.sql` file:
+  - assert NO occurrence of `^end \$\$;` (legacy form),
+  - assert every `do $$` block terminates with a line matching `^END;\s*$` followed
+    by a line matching `^\$\$;\s*$`,
+  - run each migration file through `EXPLAIN` / `prepare` via a throwaway role
+    (or simply `psql -f` against a scratch DB) and assert no parse error.
+
+- **G3-T103 — app_events CHECK uses real Gate 2 event names.**
+  After applying `0027`, the recreated CHECK constraint definition must contain
+  exactly the union of:
+  - Gate 2: `storage.upload_init`, `storage.signed_url_issued`,
+    `storage.upload_validated`, `storage.delete`, `storage.cleanup_temp`
+  - Gate 3: `contact.{created,updated,trashed,restored}`,
+    `customer.{created,updated,status_changed,assigned,trashed,restored}`
+  and MUST NOT contain any of the previously-wrong dotted names
+  (`storage.upload.init`, `storage.upload.commit`, `storage.signed_url.read`,
+  `storage.signed_url.write`, `storage.cleanup.temp`).
+
+- **G3-T104 — app_events CHECK migration fails on zero or multiple event_type CHECKs.**
+  In a scratch DB:
+  - (a) drop the Gate 2 CHECK then run `0027` → expect `gate3.app_events_check_missing`.
+  - (b) add a second CHECK referencing `event_type` (different name), then run
+    `0027` → expect `gate3.app_events_check_ambiguous`.
+  - (c) rename the Gate 2 CHECK then run `0027` → expect
+    `gate3.app_events_check_name_drift`.
+
+- **G3-T105 — Extension schema assertions.**
+  - (a) Drop and recreate `citext` in `public` schema; run `0020` → expect
+    `gate3.extension_schema_mismatch: citext must live in schema 'extensions'`.
+  - (b) Same for `pg_trgm`.
+
+- **G3-T106 — Lock-order concurrency suite (real DB).**
+  Run each scenario twice with the participating txns started in both orders
+  and assert no `deadlock_detected` (SQLSTATE 40P01) is ever raised. Allowed
+  outcomes are commit, typed gate3 error, or serialization retry.
+  - **T106a** `contact.trash` vs `customer.create` on the same contact.
+  - **T106b** `contact.trash` vs `customer.trash` on a customer of the same contact.
+  - **T106c** `contact.trash` vs `customer.restore` on a customer of the same contact.
+  - **T106d** Two concurrent `customer.restore` on different customers of the
+    same contact → exactly one succeeds; the other gets typed
+    `gate3.active_customer_already_exists`.
+
+- **G3-T107 — `customer.restore` locks contact BEFORE customer and rechecks.**
+  Static + dynamic:
+  - (a) Static: parse `_internal_gate3_customer_restore` body and assert the
+    `FOR UPDATE` on `public.contacts` appears textually before the `FOR UPDATE`
+    on `public.customers`.
+  - (b) Dynamic: simulate a concurrent `contact.trash` that commits in the
+    window between the peek and the contact lock; the restore must observe the
+    new `contact.deleted_at` and raise `gate3.contact_is_trashed` (not silently
+    restore against a trashed contact).
+
+- **G3-T108 — Routine customer mutations take NO contact lock.**
+  Using `pg_locks` snapshots inside the same backend (or `pg_locks` queried
+  from a sibling session by `pid`), assert that during
+  `customer.update` / `customer.change_status` / `customer.assign` / `customer.trash`:
+  - exactly one `RowExclusiveLock` on `public.customers` for the target row,
+  - **zero** `RowShareLock` / `RowExclusiveLock` / `ShareLock` entries on
+    `public.contacts` attributable to the transaction.
+  Also asserts the `customers_validate_contact_workspace_*` triggers did not
+  fire (e.g. by counting `pg_stat_user_functions` calls before/after).
 
 ## Fixtures bootstrap
 

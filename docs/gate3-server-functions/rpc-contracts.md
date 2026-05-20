@@ -4,10 +4,17 @@ Status: **review-only**. Pairs with `docs/gate3-migrations/0028_gate3_rpcs.sql`.
 
 Common contract for every RPC below — see `README.md` for full rules.
 
-DTO returned by all RPCs:
-```
-private.gate3_mutation_dto (row_id uuid, workspace_id uuid, event_type text, metadata jsonb)
-```
+**Return type:** every `public.server_gate3_*` wrapper returns `jsonb` with the
+shape `{row_id, workspace_id, event_type, metadata}`. We do **not** return a
+`private.*` composite type from a public wrapper — PostgREST cannot reliably
+serialize private composite types, and exposing a `private.*` type over RPC
+leaks an internal contract. The private `_internal_gate3_*` cores also return
+`jsonb` for simplicity; no internal caller depends on the composite shape.
+
+**Global lock order (must be observed by every RPC and trigger):**
+`contact row FIRST → customer row(s) SECOND, ordered by id ASC if multiple.`
+
+
 
 Stable error codes raised via `RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='gate3.<name>'`:
 
@@ -42,7 +49,7 @@ public.server_gate3_contact_create(
   _actor_user_id uuid,
   _workspace_id  uuid,
   _payload       jsonb
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
 **Authorization:** `private._internal_has_min_workspace_role(_workspace_id, _actor_user_id, 'agent')`.
@@ -70,7 +77,7 @@ public.server_gate3_contact_update(
   _actor_user_id uuid,
   _contact_id    uuid,
   _payload       jsonb
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
 **Locks:** `SELECT ... FROM public.contacts WHERE id = _contact_id FOR UPDATE`.
@@ -95,10 +102,10 @@ public.server_gate3_contact_trash(
   _actor_user_id uuid,
   _contact_id    uuid,
   _reason        public.trash_reason
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
-**Locks:** `FOR UPDATE` on the target contact. The `contacts_block_trash_with_active_customer_bu` trigger then acquires aligned `FOR UPDATE` row locks on all referenced `public.customers` in `id ASC` order before checking for active customers — same lock order as `customers_validate_contact_workspace_biud` to prevent deadlock.
+**Locks:** `FOR UPDATE` on the target contact (lock order: contact first). The `contacts_block_trash_with_active_customer_bu` trigger then acquires `FOR UPDATE` row locks on all referenced `public.customers` rows in `id ASC` order — matching the global Gate 3 lock order (contact → customer).
 
 **Authorization:** `≥ admin` against derived `workspace_id`.
 
@@ -117,7 +124,7 @@ public.server_gate3_contact_trash(
 public.server_gate3_contact_restore(
   _actor_user_id uuid,
   _contact_id    uuid
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
 **Locks:** `FOR UPDATE` on contact.
@@ -140,7 +147,7 @@ public.server_gate3_customer_create(
   _actor_user_id uuid,
   _contact_id    uuid,
   _payload       jsonb
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
 **Locks:** `SELECT ... FROM public.contacts WHERE id = _contact_id FOR UPDATE` — serializes against concurrent `contact.trash`.
@@ -165,10 +172,10 @@ public.server_gate3_customer_update(
   _actor_user_id uuid,
   _customer_id   uuid,
   _payload       jsonb
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
-**Locks:** `FOR UPDATE` on customer.
+**Locks:** `FOR UPDATE` on the customer row **only**. Contact-workspace validation does NOT run on this path — its trigger is bound BI / BU-restore only (see `0025`), and `contact_id` / `workspace_id` are immutable, so no contact lock is taken.
 
 **Authorization:** `≥ agent` against derived `workspace_id`.
 
@@ -190,10 +197,10 @@ public.server_gate3_customer_change_status(
   _actor_user_id uuid,
   _customer_id   uuid,
   _to_status     public.customer_status
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
-**Locks:** `FOR UPDATE` on customer.
+**Locks:** `FOR UPDATE` on the customer row **only**. No contact lock.
 
 **Authorization:** `≥ agent` against derived workspace.
 
@@ -213,10 +220,10 @@ public.server_gate3_customer_assign(
   _actor_user_id uuid,
   _customer_id   uuid,
   _assigned_to   uuid    -- NULL clears assignment
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
-**Locks:** `FOR UPDATE` on customer.
+**Locks:** `FOR UPDATE` on the customer row **only**. No contact lock.
 
 **Authorization:** `≥ agent` against derived workspace.
 
@@ -236,10 +243,10 @@ public.server_gate3_customer_trash(
   _actor_user_id uuid,
   _customer_id   uuid,
   _reason        public.trash_reason
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
-**Locks:** `FOR UPDATE` on customer.
+**Locks:** `FOR UPDATE` on the customer row **only**. No contact lock — the contact-workspace trigger is not bound to non-restore UPDATEs, so concurrent `contact.trash` (which locks contact → customers in id ASC) cannot deadlock with `customer.trash`.
 
 **Authorization:** `≥ admin` against derived workspace.
 
@@ -258,10 +265,19 @@ public.server_gate3_customer_trash(
 public.server_gate3_customer_restore(
   _actor_user_id uuid,
   _customer_id   uuid
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
-**Locks:** `FOR UPDATE` on customer, then `FOR UPDATE` on the linked contact (in that order — customer first because contact-trash's lock order is contact → customers; restore's lock order is customer → contact, but the contact-trash trigger never goes the other way against a *trashed* customer because the contact-trash trigger only locks customers currently referenced by the contact's active rows... see §4.3 of the Gate 3 plan for deadlock analysis).
+**Locks (lock order: contact FIRST → customer SECOND):**
+
+1. Peek the customer row WITHOUT a lock to discover `contact_id`. Nothing is authorized against this snapshot.
+2. `SELECT ... FROM public.contacts WHERE id = v_peek.contact_id FOR UPDATE` — **contact first**, matching the global Gate 3 lock order (contact → customer). Reject if contact is missing or trashed.
+3. `SELECT ... FROM public.customers WHERE id = _customer_id FOR UPDATE` — **customer second**.
+4. **Recheck under both locks:** `contact_id` unchanged (defense in depth; the field is immutable), `workspace_id = v_contact.workspace_id`, and `deleted_at IS NOT NULL` (still trashed). Reject otherwise.
+5. Authorize against the derived `workspace_id` only after locks + rechecks succeed.
+6. Restore the customer.
+
+This order is the inverse of what Gate 3 v6 documented (which had customer → contact) and matches every other Gate 3 mutation. The `customers_validate_contact_workspace_bu_restore` trigger re-acquires the contact lock during the UPDATE — a no-op because the RPC already holds it.
 
 **Authorization:** `≥ admin` against derived workspace.
 
