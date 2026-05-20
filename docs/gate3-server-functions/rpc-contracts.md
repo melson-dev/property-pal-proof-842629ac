@@ -4,10 +4,17 @@ Status: **review-only**. Pairs with `docs/gate3-migrations/0028_gate3_rpcs.sql`.
 
 Common contract for every RPC below — see `README.md` for full rules.
 
-DTO returned by all RPCs:
-```
-private.gate3_mutation_dto (row_id uuid, workspace_id uuid, event_type text, metadata jsonb)
-```
+**Return type:** every `public.server_gate3_*` wrapper returns `jsonb` with the
+shape `{row_id, workspace_id, event_type, metadata}`. We do **not** return a
+`private.*` composite type from a public wrapper — PostgREST cannot reliably
+serialize private composite types, and exposing a `private.*` type over RPC
+leaks an internal contract. The private `_internal_gate3_*` cores also return
+`jsonb` for simplicity; no internal caller depends on the composite shape.
+
+**Global lock order (must be observed by every RPC and trigger):**
+`contact row FIRST → customer row(s) SECOND, ordered by id ASC if multiple.`
+
+
 
 Stable error codes raised via `RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='gate3.<name>'`:
 
