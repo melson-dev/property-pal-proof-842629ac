@@ -23,7 +23,8 @@ export type Database = {
       [_ in never]: never
     }
     Enums: {
-      [_ in never]: never
+      platform_admin_audit_action: "granted" | "revoked" | "seeded"
+      workspace_role: "viewer" | "agent" | "admin" | "owner"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -150,6 +151,9 @@ export type CompositeTypes<
 
 export const Constants = {
   public: {
-    Enums: {},
+    Enums: {
+      platform_admin_audit_action: ["granted", "revoked", "seeded"],
+      workspace_role: ["viewer", "agent", "admin", "owner"],
+    },
   },
 } as const
