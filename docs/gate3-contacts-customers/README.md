@@ -434,13 +434,15 @@ Canonical pseudocode for the loaded-row authorization rule. Every server functio
 3. Role check against `derived_workspace_id`: `update`/`changeStatus`/`assign` → ≥ `agent`; `trash` → ≥ `admin`.
 4. UPDATE with explicit actor fields.
 
-**`customer.restore({ customer_id })`**
-1. `SELECT id, workspace_id, contact_id, deleted_at FROM public.customers WHERE id = :customer_id FOR UPDATE` → null → `gate3.row_not_found`.
-2. `derived_workspace_id := row.workspace_id`. Input `workspace_id` rejected or must match.
-3. Role check ≥ `admin` against `derived_workspace_id`.
-4. `SELECT id, deleted_at FROM public.contacts WHERE id = row.contact_id AND workspace_id = derived_workspace_id FOR UPDATE`. If `deleted_at IS NOT NULL` → `gate3.contact_is_trashed`.
-5. UPDATE customer clearing `deleted_at` / `deleted_by` / `purge_after`, setting `updated_by`.
-6. Trigger `customers_validate_restore_uniqueness_bu` is the primary uniqueness guard. If a concurrent transaction commits first and triggers SQLSTATE `23505` on the partial UNIQUE index, the server fn catches and maps to typed `gate3.active_customer_already_exists`.
+**`customer.restore({ customer_id })`** — patched in v7 to **lock contact FIRST, then customer**, matching the global Gate 3 lock order (contact → customer). The previous v6 order (customer → contact) is forbidden because it inverts the order taken by `contact.trash` and would deadlock under concurrency.
+
+1. **Peek** `SELECT contact_id, workspace_id FROM public.customers WHERE id = :customer_id` WITHOUT a lock. Authorization is NOT performed on this snapshot. If null → `gate3.row_not_found`.
+2. **Lock contact FIRST:** `SELECT ... FROM public.contacts WHERE id = peek.contact_id FOR UPDATE`. Null → `gate3.contact_not_found`. `deleted_at IS NOT NULL` → `gate3.contact_is_trashed`.
+3. **Lock customer SECOND:** `SELECT ... FROM public.customers WHERE id = :customer_id FOR UPDATE`. Null → `gate3.row_not_found`.
+4. **Recheck under both locks:** `customer.contact_id` unchanged (immutable; defense in depth), `customer.workspace_id = contact.workspace_id` (else `gate3.contact_workspace_mismatch`), `customer.deleted_at IS NOT NULL` (else `gate3.row_not_trashed`).
+5. `derived_workspace_id := customer.workspace_id`. Caller-supplied `workspace_id` is advisory; reject on mismatch. Role check ≥ `admin` against `derived_workspace_id`.
+6. UPDATE customer clearing `deleted_at` / `deleted_by` / `purge_after`, setting `updated_by`.
+7. Trigger `customers_validate_restore_uniqueness_bu` is the primary uniqueness guard. If a concurrent transaction commits first and triggers SQLSTATE `23505` on the partial UNIQUE index, the RPC's `EXCEPTION WHEN unique_violation` catches and maps to typed `gate3.active_customer_already_exists`.
 
 All caller-supplied `workspace_id` values are advisory only. The authorization decision and the persisted `workspace_id` come from the loaded row (or, for `customer.create`, from the referenced contact row).
 
