@@ -293,6 +293,36 @@ Common contract:
 - For `*.update` server fns, server explicitly excludes immutable columns from the update payload — defense in depth on top of the trigger.
 - Emit one `app_events` row via `recordEventBestEffort` with allow-listed metadata (§8). Metadata never contains names, emails, phones, addresses, notes.
 
+### 7.1 Phone normalizer (server-side, TR-aware)
+
+Applied inside `contact.create` / `contact.update` before DB write. Pure TypeScript, no external library in Gate 3.
+
+1. Capture `primary_phone_raw` = input exactly as entered (trimmed only).
+2. Build `cleaned` = strip spaces, hyphens, parentheses, dots.
+3. Map to E.164 candidate:
+   - starts with `+90` → keep `+90` + digits.
+   - starts with `0090` → replace leading `0090` with `+90`.
+   - starts with `05` and total digits = 11 (TR mobile/local pattern) → `+90` + digits after the leading `0`.
+   - starts with `5` and digits = 10 (TR mobile without leading `0`) → `+90` + digits.
+   - already starts with `+` and matches `^\+[1-9]\d{6,14}$` → keep as-is.
+   - otherwise → `primary_phone_e164 = null`.
+4. If candidate matches `^\+[1-9]\d{6,14}$`, store in `primary_phone_e164`; else null.
+5. Always store `primary_phone_raw` regardless of normalization outcome.
+
+DB enforces only the E.164 regex CHECK on `primary_phone_e164` and a reasonable max length on `primary_phone_raw` (≤ 64). No DB-side phone intelligence.
+
+### 7.2 Trash defaults (server-side)
+
+`contact.trash` / `customer.trash` server functions set:
+
+```
+deleted_at   = now()
+deleted_by   = auth.uid()
+purge_after  = now() + interval '30 days'
+```
+
+Gate 3 does **not** implement the purge job. Hard-delete sweeping `purge_after <= now()` rows is a later hardening/cleanup workflow (referenced in `docs/gate1-future-deletion-workflow.md`).
+
 ---
 
 ## 8. `app_events` integration
