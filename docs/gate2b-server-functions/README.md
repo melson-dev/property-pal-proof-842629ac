@@ -241,7 +241,7 @@ DTOs. All errors thrown to the client are generic `{ code, message }` shapes
    `context.supabase` (RLS-scoped). False → `403 forbidden`.
 4. `consumeRateLimit(workspace_id, 'storage.upload_init')` → false → `429 rate_limited`.
 
-**Side effects:**
+**Side effects (strict order):**
 5. Mint key: `workspace/{workspace_id}/uploads/{userId}/{nanoid(21)}.{ext}`.
    `ext` derived from `mime` via a fixed map (no input echo).
 6. INSERT `storage_upload_intents` (supabaseAdmin) with:
@@ -254,9 +254,17 @@ DTOs. All errors thrown to the client are generic `{ code, message }` shapes
    - `status = 'initialized'`
    - `app_expires_at = now() + INTERVAL '900 seconds'`
 7. `supabaseAdmin.storage.from('temp-uploads').createSignedUploadUrl(temp_object_key)`.
-   Bucket arg is a compile-time literal.
-8. `recordEvent('storage.upload_init', { bucket_id, object_key, expected_mime, expected_size_bytes })`.
-   **URL not logged.**
+   Bucket arg is a compile-time literal. Hold the URL in a local; **do NOT
+   return it yet**.
+8. `recordEventStrict('storage.upload_init', { bucket_id, object_key, expected_mime, expected_size_bytes })`.
+   **URL not logged.** If this throws:
+   - DELETE the `storage_upload_intents` row just created (by `id`).
+   - Best-effort `supabaseAdmin.storage.from('temp-uploads').remove([key])`
+     (the object likely does not exist yet, but the signed upload URL is now
+     uncovenanted — defense in depth).
+   - Return a generic `500 { code: 'internal_error' }`. Do **not** return
+     `signed_upload_url`.
+9. Only after the strict audit row is committed, return the response DTO.
 
 **Output:**
 ```ts
@@ -269,14 +277,15 @@ DTOs. All errors thrown to the client are generic `{ code, message }` shapes
 ```
 
 **Failure matrix:**
-| Cause | HTTP | Event |
-|---|---|---|
-| zod fail | 400 | none |
-| not agent | 403 | none |
-| disallowed MIME / oversize | 400 (zod) | none |
-| rate-limited | 429 | none |
-| intent insert fail | 500 | none |
-| createSignedUploadUrl fail | 500; intent row deleted before return | none |
+| Cause | HTTP | Event | Compensating action |
+|---|---|---|---|
+| zod fail | 400 | none | — |
+| not agent | 403 | none | — |
+| disallowed MIME / oversize | 400 (zod) | none | — |
+| rate-limited | 429 | none | — |
+| intent insert fail | 500 | none | — |
+| createSignedUploadUrl fail | 500 | none | intent row deleted before return |
+| strict audit insert fail | 500 | none | intent row deleted; URL **never** returned |
 
 ---
 
