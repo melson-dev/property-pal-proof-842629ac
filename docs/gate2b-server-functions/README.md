@@ -615,11 +615,15 @@ supabase/tests/gate2/...                         (existing SQL tests)
 
 ## 8. Risks
 
-1. **Storage `.info()` / `.list()` availability for size+MIME read.** If the
-   installed `@supabase/storage-js` version doesn't expose object metadata
-   directly, we'll need to issue a HEAD via signed URL or use the REST
-   metadata endpoint. Mitigation: spike during implementation; pick whichever
-   primitive is supported. Either way bucket arg stays a literal.
+1. **Storage `.info()` availability for size+MIME read.** `.info()` is the
+   **required** API for `commitUpload`. If the installed `@supabase/storage-js`
+   version does not expose `.info()`, implementation is **blocked** and must
+   be reported back to Codex (see T2B-11). `.list()` is **not** an acceptable
+   fallback — silently downgrading would change the metadata semantics
+   (`.list()` returns directory listings, not authoritative object metadata).
+   Mitigation: spike the `.info()` call in a throwaway script during
+   implementation kickoff; if absent, raise the blocker before any code
+   lands. Either way the bucket arg stays a literal.
 
 2. **`attachSupabaseAuth` already wired?** The plan assumes `src/start.ts`
    already registers `attachSupabaseAuth` as `functionMiddleware` (Gate 1
@@ -628,22 +632,28 @@ supabase/tests/gate2/...                         (existing SQL tests)
    missing — surgical edit only.
 
 3. **Cron HMAC secret not yet present.** `CRON_HMAC_SECRET` must be added
-   before the route can be deployed-tested. Adding the secret requires user
-   approval. The route can be unit-tested in isolation without it (mock the
-   verifier), but end-to-end pg_cron wiring is out of Gate 2B scope (would
-   be done in a tiny Gate 2C: schedule + test).
+   before the route does any work. Until then the route fails closed with
+   `503` (see §3.5). Adding the secret + scheduling pg_cron is deferred to
+   a tiny follow-up (Gate 2C: secret + schedule + e2e test). The route is
+   unit-tested in isolation in Gate 2B (T2B-12 / T2B-13).
 
 4. **Service-role import graph.** TanStack's splitter is unforgiving —
    one misplaced re-export in `storage.functions.ts` makes the entire app
-   refuse to build. Mitigation: enforced by T2B-4/T2B-5 grep tests and by
-   keeping every handler body in `storage.server.ts`.
+   refuse to build, or worse, leaks the service-role client into the client
+   bundle. Mitigation: enforced by T2B-4 / T2B-5 / T2B-14 / T2B-15 static
+   analysis tests, and by keeping every handler body in `storage.server.ts`
+   (preferably behind a dynamic `await import('./storage.server')` inside
+   each handler when the splitter supports it).
 
-5. **Audit best-effort vs strict.** `recordEvent` swallows failures so the
-   user action isn't rolled back. Trade-off: a Storage write may succeed
-   without an `app_events` row. Acceptable for Gate 2 (audit is advisory,
-   not authoritative). If Codex wants strict audit, we'd wrap the storage
-   op and the event in the same DB tx — but the Storage call already crosses
-   a service boundary, so strict atomicity isn't actually achievable.
+5. **Audit strictness split (resolved).** Per Codex Gate 2B v2:
+   - Bearer-issuing operations (`uploadInit`, `signedReadUrl`) use
+     `recordEventStrict`. Audit failure → no bearer leaves the server;
+     compensating cleanup (intent delete) runs first; client sees `500`.
+   - Non-bearer lifecycle events (`upload_validated`, `delete`,
+     `cleanup_temp`) use `recordEventBestEffort`. Audit failure is logged
+     but does not roll back the underlying operation. Storage + DB
+     atomicity across a service boundary is not achievable, so this split
+     is the strongest enforceable contract.
 
 6. **`storage.upload_validated` size source of truth.** We trust Storage's
    reported `content_length`. A malicious uploader cannot exceed bucket cap
