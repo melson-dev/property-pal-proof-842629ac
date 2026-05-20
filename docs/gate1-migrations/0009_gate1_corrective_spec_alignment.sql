@@ -15,9 +15,11 @@
 -- Idempotency: this migration assumes the v5.3-adjusted-as-applied state
 -- documented in the Gate 1 factual state report. It is not re-runnable as a
 -- no-op once the public parameterized helpers are dropped.
+--
+-- Transaction handling: the Lovable/Supabase migration runner wraps each
+-- migration file in a single transaction. Explicit BEGIN/COMMIT here would
+-- conflict with that wrapper, so we rely on the runner's transaction.
 -- =============================================================================
-
-begin;
 
 -- -----------------------------------------------------------------------------
 -- 1) PRIVATE INTERNAL HELPERS
