@@ -630,23 +630,55 @@ No open questions remain. Plan is ready for Codex final review before SQL.
 ### Final RLS posture
 - SELECT-only for `authenticated` on both tables (active rows for members; trash for ≥ admin).
 - **No** INSERT/UPDATE/DELETE policies. **No** write grants to `authenticated`/`anon`.
-- **No** `current_user_is_platform_admin()` in any CRM policy.
-- Triggers enforce immutability, trash-state-guard (service-role-only `deleted_at`/`purge_after`), trash-block-with-active-customer, integrity, display_name compute, search refresh.
+- **No** `current_user_is_platform_admin()` in any CRM policy. Server functions also reject platform-admin-only callers (membership/role check required).
+- Triggers enforce immutability, **actor-field validation** (non-NULL on create/update/trash), trash-state-guard via `private._internal_is_service_context()` (not `auth.uid() is null`), trash-block-with-active-customer (with row lock), restore-uniqueness, integrity (with `FOR UPDATE` on referenced contact), display_name compute, timestamps, search refresh.
 
 ### Final `app_events` additions
-`contact.created`, `contact.updated`, `contact.trashed`, `contact.restored`, `customer.created`, `customer.updated`, `customer.status_changed`, `customer.assigned`, `customer.trashed`, `customer.restored` — all best-effort, allow-listed metadata, no PII.
+`contact.created`, `contact.updated`, `contact.trashed`, `contact.restored`, `customer.created`, `customer.updated`, `customer.status_changed`, `customer.assigned`, `customer.trashed`, `customer.restored` — all best-effort, allow-listed metadata, no PII. CHECK constraint migrated by named drop/recreate with drift assertion (§8.2).
 
 ### Final test list
-G3-T1..T49 (§9). Covers RLS read, direct-write denial (T8–T14), audit emission (T15–T20), trash/restore behavior incl. block-with-active-customer (T21–T26), immutability (T27–T31), display_name compute (T32–T34), cross-workspace/assignment integrity (T35–T37), Turkish search (T38–T43), schema/posture invariants incl. `notes` absent and platform-admin grep (T44–T49).
+G3-T1..T78 (§9). Adds v4 tests T50–T78 covering service-context helper (T50–T53), service-role mutations and explicit actor identity (T54–T63), contact-trash/customer-create race + restore uniqueness (T64–T68), platform-admin server-fn isolation (T69–T72), `app_events` CHECK migration including name-drift detection (T73–T77), and PII-safe metadata scan (T78).
 
-### Remaining risks (post-v3)
+### Remaining risks (post-v4)
 - `extensions.citext` reference fails on this Supabase setup → mitigated by the documented fallback path: switch to `text` + normalized columns **before** SQL apply.
 - Server phone normalizer produces a false-negative E.164 → mitigated by always preserving `primary_phone_raw` and including digit-folded copy in search.
 - 30-day `purge_after` with no purge job → trashed rows accumulate; acceptable until the hardening gate ships the purge sweeper.
 - `customer_status` enum churn → additive-only ALTER TYPE in future gates.
+- `auth.role()` semantics in trigger context vary across Supabase versions → `_internal_is_service_context()` ORs `current_setting('request.jwt.claim.role', true)` with `auth.role()`; test T50 must pass against the actual deployed environment before 3B is merged.
+- Lock-order regressions in future triggers that touch both `contacts` and `customers` → §4.3 documents the canonical order (contact → customers ordered by id); future triggers must follow it or the race tests (T64) will detect a deadlock.
 
 ### Readiness
-**Ready for Codex final review before SQL.** No open questions. No deferred decisions blocking 3A.
+**Ready for Codex final review before SQL.** All v3 Codex feedback items addressed. No open questions. No deferred decisions blocking 3A.
+
+---
+
+## Gate 3 v4 patch report
+
+Changes applied vs v3:
+1. New helper `private._internal_is_service_context()` (§4.3a). Trash-state guards and any trigger permitting service-role-only mutation of `deleted_at`/`deleted_by`/`purge_after` switched from `auth.uid() is null` to this helper. (§4.3, §5, §7.2; T50–T53)
+2. Actor identity now supplied explicitly by server functions on every mutation. Triggers (`*_validate_actor_fields_biud`) validate non-NULL and never overwrite. `contacts_set_audit_fields_biud` split into `contacts_set_timestamps_biud` (timestamps only) + `contacts_validate_actor_fields_biud` (actor non-NULL). Same on `customers`. (§4.3, §7 common contract, §7.2; T55–T63)
+3. `customers_validate_contact_workspace_biud` now `SELECT ... FOR UPDATE` on the referenced contact before validating, serializing customer create/update against contact trash. Contact-trash trigger uses aligned lock order over `customers` (by id asc). (§4.3, §5; T64–T66)
+4. `customers_validate_restore_uniqueness_bu` added: restore fails with typed `gate3.active_customer_already_exists` if another active customer for the same `(workspace_id, contact_id)` exists. (§4.3, §5; T67–T68)
+5. Platform-admin status alone gives no Gate 3 CRM access. Server functions require workspace membership/role via existing Gate 1 helpers. (§3 reaffirmed, §7 common contract; T69–T72)
+6. `app_events` CHECK migration made explicit: drop existing named constraint `app_events_event_type_check`, recreate with same name and expanded value set, with `gate3.app_events_check_name_drift` raise if the pre-existing name doesn't match. (§8.2; T73–T77)
+7. `customers.pipeline_stage` and `customers.last_activity_at` deferred from Gate 3 schema (struck through in §2.2 and §2.2 indexes). Will be added in a future gate where they have a consumer; if reinstated they must be reserved/nullable and excluded from authorization. (§2.2)
+8. Trash defaults updated to show explicit `caller_user_id` payload (§7.2). Restore explicitly clears `deleted_at` / `deleted_by` / `purge_after` and sets `updated_by`. (§7.2)
+9. Risks table extended with eight v4-specific risks (§11). Sub-gate breakdown updated for v4 (3B helper + actor validation; 3D explicit CHECK migration). Test count grows from 49 → 78.
+
+All previously approved v3 decisions preserved:
+- server-function mediated writes only; no client INSERT/UPDATE/DELETE on `contacts`/`customers`
+- SELECT-only RLS; no platform-admin CRM RLS escape hatch
+- `contacts.notes` absent
+- `display_name` DB-computed
+- identity/tenancy immutability
+- contact trash blocked by active customers
+- Turkish search with `pg_trgm` + `extensions.citext` (fallback documented)
+- `app_events` PII-safe metadata
+- no UI, no SQL yet, no implementation yet
+
+---
+
+## Gate 3 v3 final summary (historical)
 
 ---
 
