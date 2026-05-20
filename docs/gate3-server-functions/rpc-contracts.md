@@ -42,7 +42,7 @@ public.server_gate3_contact_create(
   _actor_user_id uuid,
   _workspace_id  uuid,
   _payload       jsonb
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
 **Authorization:** `private._internal_has_min_workspace_role(_workspace_id, _actor_user_id, 'agent')`.
@@ -70,7 +70,7 @@ public.server_gate3_contact_update(
   _actor_user_id uuid,
   _contact_id    uuid,
   _payload       jsonb
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
 **Locks:** `SELECT ... FROM public.contacts WHERE id = _contact_id FOR UPDATE`.
@@ -95,10 +95,10 @@ public.server_gate3_contact_trash(
   _actor_user_id uuid,
   _contact_id    uuid,
   _reason        public.trash_reason
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
-**Locks:** `FOR UPDATE` on the target contact. The `contacts_block_trash_with_active_customer_bu` trigger then acquires aligned `FOR UPDATE` row locks on all referenced `public.customers` in `id ASC` order before checking for active customers — same lock order as `customers_validate_contact_workspace_biud` to prevent deadlock.
+**Locks:** `FOR UPDATE` on the target contact (lock order: contact first). The `contacts_block_trash_with_active_customer_bu` trigger then acquires `FOR UPDATE` row locks on all referenced `public.customers` rows in `id ASC` order — matching the global Gate 3 lock order (contact → customer).
 
 **Authorization:** `≥ admin` against derived `workspace_id`.
 
@@ -117,7 +117,7 @@ public.server_gate3_contact_trash(
 public.server_gate3_contact_restore(
   _actor_user_id uuid,
   _contact_id    uuid
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
 **Locks:** `FOR UPDATE` on contact.
@@ -140,7 +140,7 @@ public.server_gate3_customer_create(
   _actor_user_id uuid,
   _contact_id    uuid,
   _payload       jsonb
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
 **Locks:** `SELECT ... FROM public.contacts WHERE id = _contact_id FOR UPDATE` — serializes against concurrent `contact.trash`.
@@ -165,7 +165,7 @@ public.server_gate3_customer_update(
   _actor_user_id uuid,
   _customer_id   uuid,
   _payload       jsonb
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
 **Locks:** `FOR UPDATE` on customer.
@@ -190,7 +190,7 @@ public.server_gate3_customer_change_status(
   _actor_user_id uuid,
   _customer_id   uuid,
   _to_status     public.customer_status
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
 **Locks:** `FOR UPDATE` on customer.
@@ -213,7 +213,7 @@ public.server_gate3_customer_assign(
   _actor_user_id uuid,
   _customer_id   uuid,
   _assigned_to   uuid    -- NULL clears assignment
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
 **Locks:** `FOR UPDATE` on customer.
@@ -236,7 +236,7 @@ public.server_gate3_customer_trash(
   _actor_user_id uuid,
   _customer_id   uuid,
   _reason        public.trash_reason
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
 **Locks:** `FOR UPDATE` on customer.
@@ -258,7 +258,7 @@ public.server_gate3_customer_trash(
 public.server_gate3_customer_restore(
   _actor_user_id uuid,
   _customer_id   uuid
-) returns private.gate3_mutation_dto
+) returns jsonb
 ```
 
 **Locks:** `FOR UPDATE` on customer, then `FOR UPDATE` on the linked contact (in that order — customer first because contact-trash's lock order is contact → customers; restore's lock order is customer → contact, but the contact-trash trigger never goes the other way against a *trashed* customer because the contact-trash trigger only locks customers currently referenced by the contact's active rows... see §4.3 of the Gate 3 plan for deadlock analysis).
