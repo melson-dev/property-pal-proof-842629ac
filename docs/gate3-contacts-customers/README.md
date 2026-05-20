@@ -267,6 +267,12 @@ On `customers`:
 - `customers_trash_state_guard_bu` — same posture as contacts; gated by `private._internal_is_service_context()`.
 - `customers_validate_purge_after_biud`.
 
+**Active-row invariant (v5)** — applies to BOTH `contacts` and `customers`:
+- `contacts_active_row_invariant_aiud` / `customers_active_row_invariant_aiud` — AFTER INSERT/UPDATE. Runs after BEFORE triggers have normalized fields. Enforces final stored state:
+  - If `NEW.deleted_at IS NULL` → require `NEW.deleted_by IS NULL` AND `NEW.purge_after IS NULL`, else raise typed `gate3.active_row_invariant_violation`.
+  - If `NEW.deleted_at IS NOT NULL` → require `NEW.deleted_by IS NOT NULL` AND `NEW.purge_after IS NOT NULL`, else raise typed `gate3.trashed_row_invariant_violation`.
+  Closes the gap where a buggy or partial UPDATE could leave an active row with stale `purge_after`/`deleted_by` set, or a trashed row with NULL `purge_after`/`deleted_by`. AFTER timing lets restore-clearing BEFORE triggers/payloads complete before assertion.
+
 ### 4.4 `display_name` compute rules
 
 - `kind = 'person'`: `display_name := nullif(trim(coalesce(first_name,'') || ' ' || coalesce(last_name,'')), '')`. If still null, fall back to `company_name`. If still null, raise (caught by the NOT NULL + length CHECK).
