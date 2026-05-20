@@ -740,7 +740,18 @@ Personas: `userA` is admin of `wsA` only; `userB` is admin of `wsB` only. A `con
 - T94 Active-row invariant — UPDATE: service-role UPDATE that clears `deleted_at` but leaves `purge_after` non-NULL → raises `gate3.active_row_invariant_violation`. Same assertion for `customers`.
 - T95 Trashed-row invariant: service-role UPDATE that sets `deleted_at = now()` but leaves `deleted_by IS NULL` → raises (also caught by `*_validate_actor_fields_biud`, but T95 asserts the AFTER invariant fires too if BEFORE is bypassed). Service-role trash UPDATE with `purge_after = NULL` → raises `gate3.trashed_row_invariant_violation`.
 
+### 9.15 Transactional RPC implementation (v6)
+
+- T96 Lock-sensitive mutations run in **one DB transaction**: for each Gate 3 mutation, the server function makes exactly one `supabaseAdmin.rpc('server_gate3_*', ...)` call and no separate `.select()`/`.update()`/`.insert()`/`.delete()` calls on `contacts`/`customers` before or after. Verified per-mutation by spying on the `supabaseAdmin` client in a test harness.
+- T97 RPC grants: each `public.server_gate3_*` function has `EXECUTE` granted **only** to `service_role`; calling it as `authenticated` returns SQLSTATE `42501`; calling it as `anon` returns `42501`. Asserted via `information_schema.role_routine_grants` (or `pg_proc` + `has_function_privilege`).
+- T98 Contact-trash / customer-create concurrency runs against the **real DB RPC**: in two parallel transactions, T_A calls `server_gate3_contact_trash(_actor, c1)` and T_B calls `server_gate3_customer_create(_actor, c1, ...)`. Repeat N=20. The loser surfaces typed `gate3.contact_has_active_customer` or `gate3.contact_is_trashed`. **No interleaving leaves an active customer referencing a trashed contact.** Replaces the v4 T64 mock-handler variant for the lock-sensitive path.
+- T99 Static scan: an AST-based test (or `ts-morph` walk) over `src/lib/*.functions.ts` and `*.server.ts` asserts that for each Gate 3 mutation server function, the handler body contains exactly one `supabaseAdmin.rpc('server_gate3_*', ...)` call and zero `supabaseAdmin.from('contacts'|'customers').(select|update|insert|delete|upsert)(...)` calls. Catches future split-transaction regressions at PR time.
+- T100 Browser/client cannot call Gate 3 mutation RPCs directly: from a persona's RLS-scoped Supabase client (`anon`/`authenticated`), `client.rpc('server_gate3_contact_trash', {...})` returns `42501 permission denied for function`. Repeated for one representative RPC per entity.
+- T101 Platform admin without workspace membership cannot mutate via either path: (a) calling the TanStack server function as a platform-admin-only persona → rejected before RPC; (b) calling `supabaseAdmin.rpc('server_gate3_*', { _actor_user_id: platform_admin.id, ... })` directly → the RPC's internal role check against the loaded row's workspace rejects with `gate3.forbidden`. Asserts the RPC enforces the rule independently of the server-function layer.
+
 ---
+
+
 
 
 
