@@ -1,15 +1,24 @@
-# Gate 3 — Contacts & Customers Foundation (REVIEW-ONLY, v4 patch)
+# Gate 3 — Contacts & Customers Foundation (REVIEW-ONLY, v5 patch)
 
-Status: **review-only, v4**. No SQL applied. No UI. No properties. No billing/AI/PDF/admin. Gate 4 not started.
+Status: **review-only, v5**. No SQL applied. No UI. No properties. No billing/AI/PDF/admin. Gate 4 not started.
 
-v4 delta vs v3 (per Codex review):
-- **Service-context detection hardened.** New `private._internal_is_service_context()` helper. Trash-state guards and any trigger that permits service-role-only mutation of `deleted_at`/`deleted_by`/`purge_after` use this helper instead of `auth.uid() is null`. Anonymous/no-JWT contexts are explicitly rejected.
-- **Actor identity is set by server functions, not by triggers.** Service-role server functions explicitly supply `created_by` / `updated_by` / `deleted_by`. Triggers validate, preserve, and (where required) raise on missing actor fields; they never overwrite to NULL and they do not derive actor from `auth.uid()` for service-role writes.
-- **Contact-trash / customer-create race closed.** `customers_validate_contact_workspace_biud` performs `SELECT ... FOR UPDATE` on the referenced contact row before validating workspace/trashed state, serializing customer create/update against contact trash. Contact trash trigger uses a compatible locking order against `customers`.
-- **Restore uniqueness rule made explicit.** `customer.restore` must fail with a typed error if another active customer already exists for the same `(workspace_id, contact_id)`. Trigger surfaces this as a known error type, not a generic unique-violation.
-- **Platform admin gets zero CRM access via server functions** unless they are also a workspace member with the required role. Platform-admin status alone never authorizes Gate 3 server-function calls.
-- **`app_events` CHECK migration is now explicit.** Gate 3 migration drops the existing Gate 2 named CHECK constraint and recreates it with an expanded, stable name. The Gate 2 constraint name is captured in §8; migration fails loudly if the existing name does not match (no silent add of a second conflicting CHECK).
-- **`customers.pipeline_stage` and `customers.last_activity_at` are deferred.** Both removed from Gate 3 schema. They will be added in a later gate (kanban/activities) where they have a consumer. If reinstated in Gate 3, they must be reserved/nullable and explicitly excluded from authorization.
+v5 delta vs v4 (per Codex review):
+- **Authorization is bound to the loaded row's `workspace_id`, never caller input.** All mutation server functions other than `*.create` take a row id (`contact_id` / `customer_id`), `SELECT ... FOR UPDATE` the target row inside `supabaseAdmin`, derive `workspace_id` from the loaded row, then assert caller role against **that** workspace. Caller-supplied `workspace_id` on update/trash/restore/changeStatus/assign is either rejected outright or required to equal the loaded value but **never used for authorization**. Closes a service-role spoofing path where a caller in workspace A could mutate a row in workspace B by supplying their own `workspace_id`. (§7 common contract, §7.3; T79–T86)
+- **`customer.create` derives `workspace_id` from the referenced contact row, not from input.** Server loads the contact by `contact_id` `FOR UPDATE`, rejects if trashed, derives `workspace_id` from the contact row, then checks caller role against that workspace and inserts the customer with that workspace_id. Any caller-supplied `workspace_id` is rejected or must match — but is not the authorization source. (§7.3; T87–T88)
+- **`customer.restore` rejected if linked contact is trashed.** Server function loads both the customer (`FOR UPDATE`) and its contact (`FOR UPDATE`); if contact is trashed, raises typed `gate3.contact_is_trashed` before any DB mutation. (§7.3; T91)
+- **`customer.restore` typed unique violation.** Trigger `customers_validate_restore_uniqueness_bu` is the primary guard. If a concurrent transaction nonetheless triggers the partial UNIQUE index (Postgres SQLSTATE 23505 on `(workspace_id, contact_id) WHERE deleted_at is null`), the server function maps `23505` to typed `gate3.active_customer_already_exists`. (§7.3; T92)
+- **Active-row invariant trigger.** New trigger pair `*_active_row_invariant_aiud` (AFTER INSERT/UPDATE) asserts the final stored state: active rows (`deleted_at IS NULL`) must have `deleted_by IS NULL` and `purge_after IS NULL`; trashed rows (`deleted_at IS NOT NULL`) must have `deleted_by IS NOT NULL` and `purge_after IS NOT NULL`. Raises typed `gate3.active_row_invariant_violation` / `gate3.trashed_row_invariant_violation`. Runs AFTER so BEFORE triggers can normalize; the **final** stored state never allows active rows to retain stale `purge_after` or `deleted_by`. (§4.3; T93–T95)
+- **Restore cleanup fields fully specified.** `contact.restore` and `customer.restore` clear `deleted_at`, `deleted_by`, `purge_after` and set `updated_by = caller_user_id`. The active-row invariant trigger enforces this at storage time. (§7.2; T89–T90)
+- **Platform admin remains zero-CRM-access.** Reaffirmed: platform-admin status alone never authorizes a CRM mutation; caller must be a workspace member with the required role in the **loaded row's** workspace. (§7 common contract)
+
+v4 deltas (still in force):
+- Service-context detection hardened via `private._internal_is_service_context()` (not `auth.uid() is null`).
+- Actor identity (`created_by`/`updated_by`/`deleted_by`) supplied explicitly by server functions; triggers validate non-NULL and never derive from session.
+- Contact-trash / customer-create race closed via `SELECT ... FOR UPDATE` on referenced contact with aligned lock order.
+- Restore uniqueness surfaced via typed `gate3.active_customer_already_exists` (now also mapped from concurrent 23505 in the server fn).
+- Platform admin gets zero CRM access via server functions unless also a workspace member with the required role.
+- `app_events` CHECK migrated by named drop/recreate with name-drift assertion.
+- `customers.pipeline_stage` and `customers.last_activity_at` deferred.
 
 v3 deltas (still in force):
 - `customer_status` enum: `lead_new`, `contacted`, `qualified`, `proposal`, `negotiation`, `won`, `lost`, `inactive`. `archived` removed.
@@ -258,6 +267,12 @@ On `customers`:
 - `customers_trash_state_guard_bu` — same posture as contacts; gated by `private._internal_is_service_context()`.
 - `customers_validate_purge_after_biud`.
 
+**Active-row invariant (v5)** — applies to BOTH `contacts` and `customers`:
+- `contacts_active_row_invariant_aiud` / `customers_active_row_invariant_aiud` — AFTER INSERT/UPDATE. Runs after BEFORE triggers have normalized fields. Enforces final stored state:
+  - If `NEW.deleted_at IS NULL` → require `NEW.deleted_by IS NULL` AND `NEW.purge_after IS NULL`, else raise typed `gate3.active_row_invariant_violation`.
+  - If `NEW.deleted_at IS NOT NULL` → require `NEW.deleted_by IS NOT NULL` AND `NEW.purge_after IS NOT NULL`, else raise typed `gate3.trashed_row_invariant_violation`.
+  Closes the gap where a buggy or partial UPDATE could leave an active row with stale `purge_after`/`deleted_by` set, or a trashed row with NULL `purge_after`/`deleted_by`. AFTER timing lets restore-clearing BEFORE triggers/payloads complete before assertion.
+
 ### 4.4 `display_name` compute rules
 
 - `kind = 'person'`: `display_name := nullif(trim(coalesce(first_name,'') || ' ' || coalesce(last_name,'')), '')`. If still null, fall back to `company_name`. If still null, raise (caught by the NOT NULL + length CHECK).
@@ -315,9 +330,15 @@ All under `src/lib/` as `*.functions.ts` + `*.server.ts` per the Gate 2B layerin
 - `customer.restore`
 
 Common contract:
-- Validate input with Zod (no PII echoed in error messages).
-- Resolve `workspace_id` from the input and assert caller membership / role via the existing Gate 1 workspace-role helpers (`current_user_has_min_workspace_role`, `current_user_is_workspace_member`).
-- **Platform-admin status alone gives no Gate 3 CRM access.** A platform admin who is not also a workspace member with the required role MUST be rejected by the server function before any DB mutation. There is no platform-admin escape hatch in Gate 3.
+- Validate input with Zod (no PII echoed in error messages). Input schemas use **row ids** (`contact_id` / `customer_id`) for all non-create mutations.
+- **Authorization rule (v5, mandatory):** for every mutation other than `*.create`, the server function MUST:
+  1. Open `supabaseAdmin` and `SELECT ... FOR UPDATE` the target row by its row id.
+  2. If the row does not exist (or is filtered by trash semantics inappropriate for the call), return typed `gate3.row_not_found`.
+  3. Derive `workspace_id` from the **loaded row** — never from caller input.
+  4. Assert caller role against that derived `workspace_id` via existing Gate 1 helpers (`current_user_has_min_workspace_role`, `current_user_is_workspace_member`). Reject otherwise.
+  5. If the input schema permits a `workspace_id` field, **either reject any caller-supplied `workspace_id` outright (preferred), or require it to equal the loaded value**; never use it as the authorization source.
+- **`*.create` authorization:** `contact.create` accepts caller `workspace_id` and checks role against it. `customer.create` accepts `contact_id`; server loads the contact `FOR UPDATE`, rejects if trashed (`gate3.contact_is_trashed`), derives `workspace_id` from the contact row, then asserts caller role against that derived workspace. Caller-supplied `workspace_id` on `customer.create` is rejected or must match the contact's workspace — but is not the authorization source.
+- **Platform-admin status alone gives no Gate 3 CRM access.** A platform admin who is not also a workspace member with the required role in the **loaded row's workspace** MUST be rejected by the server function before any DB mutation. There is no platform-admin escape hatch in Gate 3.
 - Mutate via `supabaseAdmin` (service-role) so triggers see `private._internal_is_service_context() = true` and the trash-state-guard accepts the toggle. The trigger does NOT use `auth.uid() is null` for this decision.
 - **Server function explicitly supplies actor fields on every mutation:**
   - `*.create`: payload includes `created_by = caller_user_id` and `updated_by = caller_user_id`.
@@ -326,7 +347,8 @@ Common contract:
   - `*.restore`: payload includes `updated_by = caller_user_id`, `deleted_at = null`, `deleted_by = null`, `purge_after = null`.
   - Triggers raise typed errors if any required actor field is NULL. Triggers never overwrite actor fields to NULL and never set actor from `auth.uid()` for service-role writes.
 - For `*.update` server fns, server explicitly excludes immutable columns (`id`, `workspace_id`, `contact_id`, `created_at`, `created_by`) from the update payload — defense in depth on top of the immutability trigger.
-- Emit one `app_events` row via `recordEventBestEffort` with allow-listed metadata (§8). Metadata never contains names, emails, phones, addresses, notes. `actor_user_id = caller_user_id`.
+- **Error mapping (v5):** server functions catch Postgres SQLSTATE `23505` on `customers (workspace_id, contact_id) WHERE deleted_at is null` and map to typed `gate3.active_customer_already_exists`. Other unique violations re-raise.
+- Emit one `app_events` row via `recordEventBestEffort` with allow-listed metadata (§8). Metadata never contains names, emails, phones, addresses, notes. `actor_user_id = caller_user_id`, `workspace_id = loaded_row.workspace_id`.
 
 ### 7.1 Phone normalizer (server-side, TR-aware)
 
@@ -366,9 +388,48 @@ purge_after  = null
 updated_by   = caller_user_id
 ```
 
-Triggers reject the mutation if `private._internal_is_service_context()` is false or if required actor fields are NULL. Gate 3 does **not** implement the purge job — sweeping `purge_after <= now()` is deferred to a later hardening gate (see `docs/gate1-future-deletion-workflow.md`).
+Triggers reject the mutation if `private._internal_is_service_context()` is false or if required actor fields are NULL. The active-row invariant trigger additionally enforces that restore actually clears `deleted_at`/`deleted_by`/`purge_after` and that trash sets all three. Gate 3 does **not** implement the purge job — sweeping `purge_after <= now()` is deferred to a later hardening gate (see `docs/gate1-future-deletion-workflow.md`).
+
+### 7.3 Per-function authorization spec (v5)
+
+Canonical pseudocode for the loaded-row authorization rule. Every server function below opens a single `supabaseAdmin` transaction.
+
+**`contact.create({ workspace_id, ...fields })`**
+1. Assert caller has role ≥ `agent` in `workspace_id` (caller-supplied is OK here — it is the row's tenancy).
+2. INSERT with `created_by = caller_user_id`, `updated_by = caller_user_id`.
+
+**`contact.update({ contact_id, ...patch })`** / **`contact.trash({ contact_id, reason })`** / **`contact.restore({ contact_id })`**
+1. `SELECT id, workspace_id, deleted_at FROM public.contacts WHERE id = :contact_id FOR UPDATE` → if null, return `gate3.row_not_found`.
+2. `derived_workspace_id := row.workspace_id`. If input contains `workspace_id` and ≠ derived, return `gate3.workspace_id_mismatch`. **Authorization uses `derived_workspace_id` only.**
+3. Role check: `update` → ≥ `agent`; `trash`/`restore` → ≥ `admin` in `derived_workspace_id`. Reject otherwise.
+4. UPDATE with explicit actor fields per §7 / §7.2. Exclude immutable columns from payload.
+
+**`customer.create({ contact_id, ...fields })`** (caller `workspace_id` is rejected or must match)
+1. `SELECT id, workspace_id, deleted_at FROM public.contacts WHERE id = :contact_id FOR UPDATE`.
+2. If null → `gate3.contact_not_found`. If `deleted_at IS NOT NULL` → `gate3.contact_is_trashed`.
+3. `derived_workspace_id := contact.workspace_id`. If input contains `workspace_id` and ≠ derived → `gate3.workspace_id_mismatch`.
+4. Role check ≥ `agent` in `derived_workspace_id`.
+5. INSERT customer with `workspace_id = derived_workspace_id`, `contact_id`, actor fields.
+
+**`customer.update({ customer_id, ...patch })`** / **`customer.changeStatus({ customer_id, to_status })`** / **`customer.assign({ customer_id, assigned_to })`** / **`customer.trash({ customer_id, reason })`**
+1. `SELECT id, workspace_id, contact_id, deleted_at FROM public.customers WHERE id = :customer_id FOR UPDATE` → null → `gate3.row_not_found`.
+2. `derived_workspace_id := row.workspace_id`. Input `workspace_id` rejected or must match.
+3. Role check against `derived_workspace_id`: `update`/`changeStatus`/`assign` → ≥ `agent`; `trash` → ≥ `admin`.
+4. UPDATE with explicit actor fields.
+
+**`customer.restore({ customer_id })`**
+1. `SELECT id, workspace_id, contact_id, deleted_at FROM public.customers WHERE id = :customer_id FOR UPDATE` → null → `gate3.row_not_found`.
+2. `derived_workspace_id := row.workspace_id`. Input `workspace_id` rejected or must match.
+3. Role check ≥ `admin` against `derived_workspace_id`.
+4. `SELECT id, deleted_at FROM public.contacts WHERE id = row.contact_id AND workspace_id = derived_workspace_id FOR UPDATE`. If `deleted_at IS NOT NULL` → `gate3.contact_is_trashed`.
+5. UPDATE customer clearing `deleted_at` / `deleted_by` / `purge_after`, setting `updated_by`.
+6. Trigger `customers_validate_restore_uniqueness_bu` is the primary uniqueness guard. If a concurrent transaction commits first and triggers SQLSTATE `23505` on the partial UNIQUE index, the server fn catches and maps to typed `gate3.active_customer_already_exists`.
+
+All caller-supplied `workspace_id` values are advisory only. The authorization decision and the persisted `workspace_id` come from the loaded row (or, for `customer.create`, from the referenced contact row).
 
 ---
+
+
 
 ## 8. `app_events` integration
 
@@ -537,7 +598,31 @@ Vitest harness (`src/lib/tests/`), dev only.
 - T77 If the migration is run against a DB where the constraint name differs (simulated by renaming first), it raises `gate3.app_events_check_name_drift` and does not create a second CHECK.
 - T78 PII-safe metadata: scanning all Gate 3 `app_events` rows produced during the test suite, no metadata field contains a name, email, phone number, address, or notes-shaped string (regex assertion; case-insensitive).
 
+### 9.14 Loaded-row authorization & cross-workspace spoof (v5)
+
+Personas: `userA` is admin of `wsA` only; `userB` is admin of `wsB` only. A `contactB` and `customerB` are seeded in `wsB` via direct service-role inserts in the fixture.
+
+- T79 `contact.update({ contact_id: contactB.id, workspace_id: wsA.id, ...patch })` called as `userA` → rejected with role-check failure against derived `wsB`; `contactB` row unchanged (assert by row hash / `updated_at`).
+- T80 `contact.trash({ contact_id: contactB.id, workspace_id: wsA.id })` called as `userA` → rejected; `contactB.deleted_at` still NULL.
+- T81 `contact.restore({ contact_id: contactB_trashed.id, workspace_id: wsA.id })` called as `userA` → rejected; row unchanged.
+- T82 `customer.update({ customer_id: customerB.id, workspace_id: wsA.id, ...patch })` as `userA` → rejected; row unchanged.
+- T83 `customer.changeStatus({ customer_id: customerB.id, workspace_id: wsA.id, to_status: 'won' })` as `userA` → rejected; status unchanged.
+- T84 `customer.assign({ customer_id: customerB.id, workspace_id: wsA.id, assigned_to: userA.id })` as `userA` → rejected; `assigned_to` unchanged.
+- T85 `customer.trash({ customer_id: customerB.id, workspace_id: wsA.id })` as `userA` → rejected; row unchanged.
+- T86 `customer.restore({ customer_id: customerB_trashed.id, workspace_id: wsA.id })` as `userA` → rejected; row unchanged.
+- T87 `customer.create({ contact_id: contactB.id, workspace_id: wsA.id, ... })` as `userA` → rejected (`gate3.workspace_id_mismatch` or role-check failure against derived `wsB`); no customer row created in either workspace.
+- T88 `customer.create({ contact_id: contactA.id, ... })` (no `workspace_id` supplied) as `userA` → succeeds; persisted `customers.workspace_id = contactA.workspace_id = wsA.id` (asserted by reload).
+- T89 `contact.restore({ contact_id: contactA_trashed.id })` as `userA` (admin in wsA) → succeeds; reloaded row has `deleted_at IS NULL AND deleted_by IS NULL AND purge_after IS NULL`; `updated_by = userA.id`.
+- T90 `customer.restore({ customer_id: customerA_trashed.id })` as `userA` → succeeds; reloaded row has `deleted_at IS NULL AND deleted_by IS NULL AND purge_after IS NULL`; `updated_by = userA.id`.
+- T91 `customer.restore({ customer_id: customerA_trashed.id })` where `contactA` is currently trashed → rejected with typed `gate3.contact_is_trashed`; customer row unchanged.
+- T92 Concurrent restore race: trash customer X, create active customer X' for same `(workspace_id, contact_id)`, then call `customer.restore({ customer_id: X.id })` from two parallel transactions where the trigger check passes in both due to timing. The transaction that loses the partial-UNIQUE 23505 surfaces typed `gate3.active_customer_already_exists` (mapped from SQLSTATE 23505) — not a raw Postgres error. Repeat N=20.
+- T93 Active-row invariant — INSERT: service-role INSERT of an active contact with `deleted_by = some_uuid` → AFTER trigger raises `gate3.active_row_invariant_violation`.
+- T94 Active-row invariant — UPDATE: service-role UPDATE that clears `deleted_at` but leaves `purge_after` non-NULL → raises `gate3.active_row_invariant_violation`. Same assertion for `customers`.
+- T95 Trashed-row invariant: service-role UPDATE that sets `deleted_at = now()` but leaves `deleted_by IS NULL` → raises (also caught by `*_validate_actor_fields_biud`, but T95 asserts the AFTER invariant fires too if BEFORE is bypassed). Service-role trash UPDATE with `purge_after = NULL` → raises `gate3.trashed_row_invariant_violation`.
+
 ---
+
+
 
 ## 10. Open questions — all resolved (v3)
 
@@ -583,6 +668,10 @@ No open questions remain. Plan is ready for Codex final review before SQL.
 | Platform admin gains CRM mutation via server fn | server fn membership check rejects platform-admin-only callers; T69–T72 enforce |
 | `app_events` CHECK silently duplicated or drifted | named constraint drop/recreate with name-drift assertion; T73–T77 enforce |
 | `pipeline_stage`/`last_activity_at` re-introduced without consumer | deferred from Gate 3; absent in §2.2; future gate adds with explicit non-authorization marking |
+| Cross-workspace spoof via caller-supplied `workspace_id` under service-role | §7.3 loaded-row authorization rule; T79–T88 enforce on every non-create + `customer.create` |
+| Restore leaves stale `purge_after`/`deleted_by` on active row | active-row invariant trigger `*_active_row_invariant_aiud`; T93–T95 enforce |
+| `customer.restore` revives onto a now-trashed contact | server fn `FOR UPDATE` loads contact and raises `gate3.contact_is_trashed`; T91 enforces |
+| Concurrent 23505 leaks raw Postgres error | server fn maps SQLSTATE 23505 to typed `gate3.active_customer_already_exists`; T92 enforces |
 
 ---
 
@@ -600,16 +689,16 @@ No open questions remain. Plan is ready for Codex final review before SQL.
 
 ---
 
-**Next step:** Codex final review of v4. After sign-off, Gate 3 will be split into:
+**Next step:** Codex final review of v5. After sign-off, Gate 3 will be split into:
 - 3A — extensions (`citext`, `pg_trgm` in `extensions`) + enums (`contact_kind`, `customer_status`, `customer_source`, `trash_reason`) + tables + indexes
-- 3B — triggers (display_name, immutability, timestamps, **actor-field validation**, integrity with `FOR UPDATE` lock, trash-state-guard via `_internal_is_service_context()`, trash-block-with-active-customer, restore-uniqueness, search) + `private._internal_is_service_context()` helper
+- 3B — triggers (display_name, immutability, timestamps, actor-field validation, integrity with `FOR UPDATE` lock, trash-state-guard via `_internal_is_service_context()`, trash-block-with-active-customer, restore-uniqueness, **active-row invariant (v5)**, search) + `private._internal_is_service_context()` helper
 - 3C — RLS policies + read-only grants
-- 3D — `app_events` CHECK migration (named drop/recreate with drift assertion) + server functions (`contact.create/update/trash/restore`, `customer.create/update/changeStatus/assign/trash/restore`) with explicit actor-field payloads and platform-admin isolation
-- 3E — runtime test suite G3-T1..T78
+- 3D — `app_events` CHECK migration (named drop/recreate with drift assertion) + server functions (`contact.create/update/trash/restore`, `customer.create/update/changeStatus/assign/trash/restore`) implementing the **§7.3 loaded-row authorization spec**, explicit actor-field payloads, platform-admin isolation, and 23505 → typed-error mapping
+- 3E — runtime test suite G3-T1..T95
 
 ---
 
-## Gate 3 v4 final summary
+## Gate 3 v5 final summary
 
 ### Final tables
 - `public.contacts`
@@ -630,25 +719,58 @@ No open questions remain. Plan is ready for Codex final review before SQL.
 ### Final RLS posture
 - SELECT-only for `authenticated` on both tables (active rows for members; trash for ≥ admin).
 - **No** INSERT/UPDATE/DELETE policies. **No** write grants to `authenticated`/`anon`.
-- **No** `current_user_is_platform_admin()` in any CRM policy. Server functions also reject platform-admin-only callers (membership/role check required).
-- Triggers enforce immutability, **actor-field validation** (non-NULL on create/update/trash), trash-state-guard via `private._internal_is_service_context()` (not `auth.uid() is null`), trash-block-with-active-customer (with row lock), restore-uniqueness, integrity (with `FOR UPDATE` on referenced contact), display_name compute, timestamps, search refresh.
+- **No** `current_user_is_platform_admin()` in any CRM policy. Server functions also reject platform-admin-only callers; **authorization is bound to the loaded row's `workspace_id` (v5)**, not caller input.
+- Triggers enforce immutability, actor-field validation (non-NULL on create/update/trash), trash-state-guard via `private._internal_is_service_context()` (not `auth.uid() is null`), trash-block-with-active-customer (with row lock), restore-uniqueness, **active-row invariant (v5)**, integrity (with `FOR UPDATE` on referenced contact), display_name compute, timestamps, search refresh.
 
 ### Final `app_events` additions
-`contact.created`, `contact.updated`, `contact.trashed`, `contact.restored`, `customer.created`, `customer.updated`, `customer.status_changed`, `customer.assigned`, `customer.trashed`, `customer.restored` — all best-effort, allow-listed metadata, no PII. CHECK constraint migrated by named drop/recreate with drift assertion (§8.2).
+`contact.created`, `contact.updated`, `contact.trashed`, `contact.restored`, `customer.created`, `customer.updated`, `customer.status_changed`, `customer.assigned`, `customer.trashed`, `customer.restored` — all best-effort, allow-listed metadata, no PII. CHECK constraint migrated by named drop/recreate with drift assertion (§8.2). `workspace_id` recorded from the **loaded row**.
 
 ### Final test list
-G3-T1..T78 (§9). Adds v4 tests T50–T78 covering service-context helper (T50–T53), service-role mutations and explicit actor identity (T54–T63), contact-trash/customer-create race + restore uniqueness (T64–T68), platform-admin server-fn isolation (T69–T72), `app_events` CHECK migration including name-drift detection (T73–T77), and PII-safe metadata scan (T78).
+G3-T1..T95 (§9). v5 adds T79–T95 covering cross-workspace spoof on every non-create mutation (T79–T86), `customer.create` deriving workspace from contact row (T87–T88), restore cleanup of `deleted_at`/`deleted_by`/`purge_after` (T89–T90), `customer.restore` rejected when linked contact trashed (T91), concurrent 23505 mapping to typed `gate3.active_customer_already_exists` (T92), and active/trashed-row invariant triggers (T93–T95).
 
-### Remaining risks (post-v4)
+### Remaining risks (post-v5)
 - `extensions.citext` reference fails on this Supabase setup → mitigated by the documented fallback path: switch to `text` + normalized columns **before** SQL apply.
 - Server phone normalizer produces a false-negative E.164 → mitigated by always preserving `primary_phone_raw` and including digit-folded copy in search.
 - 30-day `purge_after` with no purge job → trashed rows accumulate; acceptable until the hardening gate ships the purge sweeper.
 - `customer_status` enum churn → additive-only ALTER TYPE in future gates.
-- `auth.role()` semantics in trigger context vary across Supabase versions → `_internal_is_service_context()` ORs `current_setting('request.jwt.claim.role', true)` with `auth.role()`; test T50 must pass against the actual deployed environment before 3B is merged.
+- `auth.role()` semantics in trigger context vary across Supabase versions → `_internal_is_service_context()` ORs `current_setting('request.jwt.claim.role', true)` with `auth.role()`; T50 must pass against the actual deployed environment before 3B is merged.
 - Lock-order regressions in future triggers that touch both `contacts` and `customers` → §4.3 documents the canonical order (contact → customers ordered by id); future triggers must follow it or the race tests (T64) will detect a deadlock.
+- A future server-function author forgets the §7.3 loaded-row rule and authorizes off caller input → cross-workspace spoof tests T79–T86 fail loudly in CI; §7.3 is the canonical reference.
 
 ### Readiness
-**Ready for Codex final review before SQL.** All v3 Codex feedback items addressed. No open questions. No deferred decisions blocking 3A.
+**Ready for Codex final review before SQL.** All v4 Codex feedback items addressed. No open questions. No deferred decisions blocking 3A.
+
+---
+
+## Gate 3 v5 patch report
+
+Changes applied vs v4:
+1. **Loaded-row authorization rule** added to §7 common contract and formalized per-function in new §7.3. All non-create server functions take a row id, `SELECT ... FOR UPDATE` the target row, derive `workspace_id` from the loaded row, and authorize against that derived workspace. Caller-supplied `workspace_id` is advisory/rejected and never the auth source. Closes the cross-workspace spoof path under service-role mutation. (§7, §7.3; T79–T86)
+2. **`customer.create` derives workspace from contact row.** Server loads `contact_id` `FOR UPDATE`, rejects if trashed, derives `workspace_id` from the contact, then authorizes and inserts with the derived value. Caller `workspace_id` mismatch → `gate3.workspace_id_mismatch`. (§7.3; T87–T88)
+3. **`customer.restore` rejected if linked contact trashed.** Server fn additionally loads the contact `FOR UPDATE` and raises `gate3.contact_is_trashed` before the customer UPDATE. (§7.3; T91)
+4. **Restore cleanup fully specified.** `contact.restore` and `customer.restore` clear `deleted_at`, `deleted_by`, `purge_after` and set `updated_by = caller_user_id`. (§7.2; T89–T90)
+5. **Active-row invariant trigger** added on both tables (`*_active_row_invariant_aiud`, AFTER INSERT/UPDATE). Final stored state: active rows must have `deleted_by IS NULL AND purge_after IS NULL`; trashed rows must have both non-NULL. Typed errors `gate3.active_row_invariant_violation` / `gate3.trashed_row_invariant_violation`. (§4.3; T93–T95)
+6. **Concurrent unique-violation mapping.** Server functions catch SQLSTATE 23505 on the partial UNIQUE `(workspace_id, contact_id) WHERE deleted_at is null` and map to typed `gate3.active_customer_already_exists`. Complements the BEFORE trigger which handles the non-racing case. (§7 common contract, §7.3; T92)
+7. **Platform-admin rule reaffirmed against the loaded row.** Platform-admin status alone gives no Gate 3 CRM mutation access; caller must hold the required role in the **loaded row's** workspace. (§7 common contract)
+8. Sub-gate breakdown updated: 3B adds active-row invariant trigger; 3D adds §7.3 loaded-row spec and 23505 mapping. Test count grows from 78 → 95.
+
+All previously approved decisions preserved:
+- server-function-mediated writes only
+- no client INSERT/UPDATE/DELETE on contacts/customers
+- SELECT-only RLS
+- no platform-admin CRM RLS escape hatch
+- `contacts.notes` absent
+- `display_name` DB-computed
+- identity/tenancy immutability
+- contact trash blocked by active customers
+- customer create locks referenced contact row
+- service context helper, not `auth.uid() is null`
+- actor fields explicitly set by server functions
+- Turkish search
+- PII-safe `app_events`
+- no UI, no SQL yet, no implementation yet
+
+**Readiness: ready for Codex final review before SQL.**
 
 ---
 
