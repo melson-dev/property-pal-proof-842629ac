@@ -333,7 +333,7 @@ Extend the existing `event_type` CHECK on `public.app_events` (Option A). Allow-
 |---------------------------|--------------|--------------------------------------------------------|-----------|-------------|
 | `contact.created`         | `contact`    | `kind`                                                 | server fn | best-effort |
 | `contact.updated`         | `contact`    | `changed_fields` (column names only)                   | server fn | best-effort |
-| `contact.trashed`         | `contact`    | `reason` (enum)                                        | server fn | best-effort |
+| `contact.trashed`         | `contact`    | `reason` (`trash_reason` enum, §8.1)                   | server fn | best-effort |
 | `contact.restored`        | `contact`    | —                                                      | server fn | best-effort |
 | `customer.created`        | `customer`   | `status`, `source`, `contact_id`                       | server fn | best-effort |
 | `customer.updated`        | `customer`   | `changed_fields`                                       | server fn | best-effort |
