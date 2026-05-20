@@ -1,13 +1,22 @@
-# Gate 3 — Contacts & Customers Foundation (REVIEW-ONLY, v3 patch)
+# Gate 3 — Contacts & Customers Foundation (REVIEW-ONLY, v4 patch)
 
-Status: **review-only, v3**. No SQL applied. No UI. No properties. No billing/AI/PDF/admin. Gate 4 not started.
+Status: **review-only, v4**. No SQL applied. No UI. No properties. No billing/AI/PDF/admin. Gate 4 not started.
 
-v3 delta vs v2 (per user answers to §10):
-- `customer_status` enum finalized: `lead_new`, `contacted`, `qualified`, `proposal`, `negotiation`, `won`, `lost`, `inactive`. `archived` removed (overlaps soft-delete).
-- Phone normalization moved entirely into server functions (TR-aware rules). DB only enforces safe length/format. `primary_phone_raw` always preserved; `primary_phone_e164` may be null when normalization is uncertain.
-- `primary_email` typed as `extensions.citext` (preferred). Documented fallback: switch to `text` with normalized columns before SQL is applied if `extensions.citext` cannot be referenced — never silently swapped during apply.
-- `purge_after = now() + interval '30 days'` for all trash server functions. Purge job itself is deferred.
-- Trash reason enum finalized: `user_request`, `duplicate`, `mistake`, `not_relevant`, `other`. (`merge` removed — merge is not a Gate 3 feature.)
+v4 delta vs v3 (per Codex review):
+- **Service-context detection hardened.** New `private._internal_is_service_context()` helper. Trash-state guards and any trigger that permits service-role-only mutation of `deleted_at`/`deleted_by`/`purge_after` use this helper instead of `auth.uid() is null`. Anonymous/no-JWT contexts are explicitly rejected.
+- **Actor identity is set by server functions, not by triggers.** Service-role server functions explicitly supply `created_by` / `updated_by` / `deleted_by`. Triggers validate, preserve, and (where required) raise on missing actor fields; they never overwrite to NULL and they do not derive actor from `auth.uid()` for service-role writes.
+- **Contact-trash / customer-create race closed.** `customers_validate_contact_workspace_biud` performs `SELECT ... FOR UPDATE` on the referenced contact row before validating workspace/trashed state, serializing customer create/update against contact trash. Contact trash trigger uses a compatible locking order against `customers`.
+- **Restore uniqueness rule made explicit.** `customer.restore` must fail with a typed error if another active customer already exists for the same `(workspace_id, contact_id)`. Trigger surfaces this as a known error type, not a generic unique-violation.
+- **Platform admin gets zero CRM access via server functions** unless they are also a workspace member with the required role. Platform-admin status alone never authorizes Gate 3 server-function calls.
+- **`app_events` CHECK migration is now explicit.** Gate 3 migration drops the existing Gate 2 named CHECK constraint and recreates it with an expanded, stable name. The Gate 2 constraint name is captured in §8; migration fails loudly if the existing name does not match (no silent add of a second conflicting CHECK).
+- **`customers.pipeline_stage` and `customers.last_activity_at` are deferred.** Both removed from Gate 3 schema. They will be added in a later gate (kanban/activities) where they have a consumer. If reinstated in Gate 3, they must be reserved/nullable and explicitly excluded from authorization.
+
+v3 deltas (still in force):
+- `customer_status` enum: `lead_new`, `contacted`, `qualified`, `proposal`, `negotiation`, `won`, `lost`, `inactive`. `archived` removed.
+- Phone normalization moved entirely into server functions (TR-aware rules). DB only enforces safe length/format. `primary_phone_raw` always preserved; `primary_phone_e164` may be null.
+- `primary_email` typed as `extensions.citext` with documented `text` + normalized fallback decided before SQL apply.
+- `purge_after = now() + interval '30 days'` for all trash server functions. Purge job deferred.
+- Trash reason enum: `user_request`, `duplicate`, `mistake`, `not_relevant`, `other`. (`merge` excluded.)
 
 v2 baseline (unchanged):
 - All CRM mutations are **server-function mediated**. No client INSERT/UPDATE/DELETE grants on `contacts`/`customers`. Reads stay on RLS SELECT.
