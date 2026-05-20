@@ -10,33 +10,44 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ApiPublicCronCleanupTempUploadsRouteImport } from './routes/api/public/cron/cleanup-temp-uploads'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicCronCleanupTempUploadsRoute =
+  ApiPublicCronCleanupTempUploadsRouteImport.update({
+    id: '/api/public/cron/cleanup-temp-uploads',
+    path: '/api/public/cron/cleanup-temp-uploads',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/api/public/cron/cleanup-temp-uploads': typeof ApiPublicCronCleanupTempUploadsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/api/public/cron/cleanup-temp-uploads': typeof ApiPublicCronCleanupTempUploadsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/api/public/cron/cleanup-temp-uploads': typeof ApiPublicCronCleanupTempUploadsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths: '/' | '/api/public/cron/cleanup-temp-uploads'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to: '/' | '/api/public/cron/cleanup-temp-uploads'
+  id: '__root__' | '/' | '/api/public/cron/cleanup-temp-uploads'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ApiPublicCronCleanupTempUploadsRoute: typeof ApiPublicCronCleanupTempUploadsRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -48,11 +59,19 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/cron/cleanup-temp-uploads': {
+      id: '/api/public/cron/cleanup-temp-uploads'
+      path: '/api/public/cron/cleanup-temp-uploads'
+      fullPath: '/api/public/cron/cleanup-temp-uploads'
+      preLoaderRoute: typeof ApiPublicCronCleanupTempUploadsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ApiPublicCronCleanupTempUploadsRoute: ApiPublicCronCleanupTempUploadsRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
