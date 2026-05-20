@@ -12,6 +12,14 @@ function read(file: string): string {
   return readFileSync(file, 'utf8');
 }
 
+// Strip comments so the test does not match the doc/comment strings inside
+// the file under test ("MUST NOT use `export * from`" etc.).
+function stripComments(text: string): string {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+}
+
 describe('storage.functions.ts import boundary', () => {
   const src = read(FN_FILE);
 
