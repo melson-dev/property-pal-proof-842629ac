@@ -113,8 +113,8 @@ Uniqueness: no hard unique on email/phone (CRM duplicates are legitimate).
 | `channel`                | text                   | yes  | —                              | ≤100 |
 | `assigned_to`            | uuid                   | yes  | —                              | workspace member; **workflow only, not authorization**; mutated via `customer.assign` |
 | `account_owner_user_id`  | uuid                   | yes  | —                              | optional separate "account owner" (renamed from `owner_user_id` to avoid collision with workspace owner / property owner); workflow only |
-| `pipeline_stage`         | text                   | yes  | —                              | ≤50; reserved for future kanban |
-| `last_activity_at`       | timestamptz            | yes  | —                              | denormalized; future activity gate |
+| ~~`pipeline_stage`~~     | —                      | —    | —                              | **deferred from Gate 3** (added in future kanban gate when a consumer exists) |
+| ~~`last_activity_at`~~   | —                      | —    | —                              | **deferred from Gate 3** (added in future activity gate) |
 | `created_at`             | timestamptz            | no   | `now()`                        | **immutable** |
 | `updated_at`             | timestamptz            | no   | `now()`                        | |
 | `created_by`             | uuid                   | yes  | —                              | **immutable** after insert |
