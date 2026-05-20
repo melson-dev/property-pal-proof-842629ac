@@ -417,12 +417,26 @@ function exists in Gate 2.
 
 **File:** `src/routes/api/public/cron/cleanup-temp-uploads.ts`.
 
-**Auth:** HMAC. Header `x-cron-signature: hex(hmacSha256(CRON_HMAC_SECRET, raw_body))`.
-Constant-time compare. Missing/invalid → `401`. No `requireSupabaseAuth`.
+**Auth (fail-closed gate, evaluated in order):**
 
-> NOTE: `CRON_HMAC_SECRET` needs to be added via `secrets--add_secret`
-> before any pg_cron schedule is wired up. **Not** in this gate — we are
-> only documenting the route here.
+1. Read `process.env.CRON_HMAC_SECRET` inside the handler.
+   - If missing or empty string → **return `503 { code: 'cron_not_configured' }`**.
+     Perform **no** cleanup work. **Do not** insert a `storage.cleanup_temp`
+     event. This guarantees the route fails closed until the secret is
+     provisioned in a follow-up gate.
+2. Read header `x-cron-signature` and the raw request body.
+   - Compute `expected = hex(hmacSha256(CRON_HMAC_SECRET, raw_body))`.
+   - Constant-time compare against the header.
+   - Missing or invalid → **`401 { code: 'invalid_signature' }`**. No cleanup
+     work, no event.
+3. Only after both gates pass does any cleanup logic run.
+
+No `requireSupabaseAuth`. The HMAC + secret-presence gate is the only auth.
+
+> NOTE: `CRON_HMAC_SECRET` will be added via `secrets--add_secret` and the
+> pg_cron schedule wired up in a tiny follow-up gate (Gate 2C). Until then
+> the route exists, fails closed with `503`, and is unit-tested in isolation
+> (with the verifier mocked / the secret stubbed via test env).
 
 **Body:** `{}`. The route does not read any user-supplied parameters.
 
@@ -449,7 +463,7 @@ Constant-time compare. Missing/invalid → `401`. No `requireSupabaseAuth`.
    now() - interval '24 hours'`. For each object with no matching intent
    row → `remove`. Increment `deleted_objects`. Bounded page size.
 
-5. `recordEvent('storage.cleanup_temp', { deleted_objects, expired_intents, validated_reaped })`
+5. `recordEventBestEffort('storage.cleanup_temp', { deleted_objects, expired_intents, validated_reaped })`
    with `workspace_id = null`, `actor_user_id = null` (platform-admin-visible).
 
 **Output (200):** `{ deleted_objects, expired_intents, validated_reaped }`.
