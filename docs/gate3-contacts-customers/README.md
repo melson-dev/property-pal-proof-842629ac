@@ -738,6 +738,38 @@ G3-T1..T95 (§9). v5 adds T79–T95 covering cross-workspace spoof on every non-
 
 ---
 
+## Gate 3 v5 patch report
+
+Changes applied vs v4:
+1. **Loaded-row authorization rule** added to §7 common contract and formalized per-function in new §7.3. All non-create server functions take a row id, `SELECT ... FOR UPDATE` the target row, derive `workspace_id` from the loaded row, and authorize against that derived workspace. Caller-supplied `workspace_id` is advisory/rejected and never the auth source. Closes the cross-workspace spoof path under service-role mutation. (§7, §7.3; T79–T86)
+2. **`customer.create` derives workspace from contact row.** Server loads `contact_id` `FOR UPDATE`, rejects if trashed, derives `workspace_id` from the contact, then authorizes and inserts with the derived value. Caller `workspace_id` mismatch → `gate3.workspace_id_mismatch`. (§7.3; T87–T88)
+3. **`customer.restore` rejected if linked contact trashed.** Server fn additionally loads the contact `FOR UPDATE` and raises `gate3.contact_is_trashed` before the customer UPDATE. (§7.3; T91)
+4. **Restore cleanup fully specified.** `contact.restore` and `customer.restore` clear `deleted_at`, `deleted_by`, `purge_after` and set `updated_by = caller_user_id`. (§7.2; T89–T90)
+5. **Active-row invariant trigger** added on both tables (`*_active_row_invariant_aiud`, AFTER INSERT/UPDATE). Final stored state: active rows must have `deleted_by IS NULL AND purge_after IS NULL`; trashed rows must have both non-NULL. Typed errors `gate3.active_row_invariant_violation` / `gate3.trashed_row_invariant_violation`. (§4.3; T93–T95)
+6. **Concurrent unique-violation mapping.** Server functions catch SQLSTATE 23505 on the partial UNIQUE `(workspace_id, contact_id) WHERE deleted_at is null` and map to typed `gate3.active_customer_already_exists`. Complements the BEFORE trigger which handles the non-racing case. (§7 common contract, §7.3; T92)
+7. **Platform-admin rule reaffirmed against the loaded row.** Platform-admin status alone gives no Gate 3 CRM mutation access; caller must hold the required role in the **loaded row's** workspace. (§7 common contract)
+8. Sub-gate breakdown updated: 3B adds active-row invariant trigger; 3D adds §7.3 loaded-row spec and 23505 mapping. Test count grows from 78 → 95.
+
+All previously approved decisions preserved:
+- server-function-mediated writes only
+- no client INSERT/UPDATE/DELETE on contacts/customers
+- SELECT-only RLS
+- no platform-admin CRM RLS escape hatch
+- `contacts.notes` absent
+- `display_name` DB-computed
+- identity/tenancy immutability
+- contact trash blocked by active customers
+- customer create locks referenced contact row
+- service context helper, not `auth.uid() is null`
+- actor fields explicitly set by server functions
+- Turkish search
+- PII-safe `app_events`
+- no UI, no SQL yet, no implementation yet
+
+**Readiness: ready for Codex final review before SQL.**
+
+---
+
 ## Gate 3 v4 patch report
 
 Changes applied vs v3:
