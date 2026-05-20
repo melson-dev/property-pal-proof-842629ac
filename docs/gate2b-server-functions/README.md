@@ -404,7 +404,7 @@ no second event.
 8. `supabaseAdmin.storage.from('temp-uploads').remove([temp_object_key])`.
 9. If intent was `initialized`, update → `status='expired'`,
    `failure_reason='deleted_by_user'`. Other statuses left as-is.
-10. `recordEvent('storage.delete', { bucket_id: 'temp-uploads', object_key })`.
+10. `recordEventBestEffort('storage.delete', { bucket_id: 'temp-uploads', object_key })`.
 
 **Output:** `{ ok: true }`.
 
