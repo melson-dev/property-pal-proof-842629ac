@@ -19,9 +19,10 @@ The Codex final clarifications add tests **T59–T63**.
 | T65 | `signedReadUrl` for `temp-uploads` with an intent whose `workspace_id` differs from the workspace UUID encoded in `temp_object_key` | `403`; no URL; no event |
 | T66 | `commitUpload` with an intent whose `workspace_id` differs from the workspace encoded in `temp_object_key` | `403`; intent stays `initialized`; no `storage.upload_validated` event |
 | T67 | `deleteTempUpload` with an intent whose `workspace_id` differs from the workspace encoded in `temp_object_key` | `403`; object intact |
-| T68 | `pg_policies` inventory for `storage.objects` on Gate 2 buckets | exactly the SELECT policies defined in `0012`; NO INSERT/UPDATE/DELETE policies for `property-photos`, `generated-documents`, `temp-uploads`, `public-assets` |
+| T68 | Full `pg_policies` inventory for `storage.objects` (ALL policies, not just Gate 2 names). | NO `INSERT`/`UPDATE`/`DELETE` policy may apply to `property-photos`, `generated-documents`, `temp-uploads`, or `public-assets`. SELECT-only posture for these buckets. |
 | T69 | anon role privileges on `public.app_events` | `information_schema.role_table_grants` returns ZERO rows for anon; `select * from public.app_events` as anon returns 0 rows / denied |
-| T70 | client DML on `storage.objects` is explicitly denied | as anon/authenticated, attempted `insert`/`update`/`delete` on `storage.objects` fails with permission denied |
+| T70 | Real anon and authenticated Storage clients attempt direct `upload`, `update`/`upsert`, and `remove` against each Gate 2 bucket (`property-photos`, `generated-documents`, `temp-uploads`, `public-assets`). | All write/delete attempts denied. (`public-assets` SELECT remains allowed; only its writes must fail.) |
+| T71 | `select relrowsecurity from pg_class where oid = 'storage.objects'::regclass;` | returns `true`. Confirms Supabase's default RLS-on posture is intact without us running ownership-bound `ALTER TABLE`. |
 
 Plus reaffirmed:
 - T57 — post-apply bucket-config audit: only `public-assets` has

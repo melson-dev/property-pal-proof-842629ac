@@ -7,8 +7,10 @@
 -- public-assets: SELECT for anon + authenticated. No client writes.
 -- See .lovable/plan.md §5, §3.
 
--- Ensure RLS is on (Supabase default, asserted for safety).
-alter table storage.objects enable row level security;
+-- NOTE: storage.objects RLS is enabled by Supabase by default. We intentionally
+-- do NOT run `alter table storage.objects enable row level security;` here
+-- because the migration role is not the owner of storage.objects in managed
+-- Supabase. The Gate 2 test T71 verifies relrowsecurity = true post-apply.
 
 -- ============== property-photos ==============
 drop policy if exists property_photos_select_member on storage.objects;

@@ -98,7 +98,30 @@ file is a release blocker.
   `service_role`; rejects unknown keys, non-positive `_limit`, and
   `_window_seconds` outside `(0, 86400]`.
 
-## 10. Out of scope reminders
+## 10. Ownership-bound DDL on `storage.objects` (Codex clarification)
+
+We intentionally do NOT run ownership-bound DDL against `storage.objects` in
+managed Supabase. The migration role is not the owner of `storage.objects`
+and such statements fail with `42501: must be owner of table objects`.
+
+Specifically, the following are NOT executed by Gate 2 migrations:
+
+- `alter table storage.objects enable row level security;`
+- `revoke insert, update, delete on storage.objects from anon, authenticated;`
+
+Gate 2 close instead proves the equivalent posture through tests:
+
+- **T71**: `select relrowsecurity from pg_class where oid = 'storage.objects'::regclass;`
+  must return `true` (Supabase's default).
+- **T68**: full `pg_policies` inventory on `storage.objects` — no
+  `INSERT`/`UPDATE`/`DELETE` policy may apply to any Gate 2 bucket
+  (`property-photos`, `generated-documents`, `temp-uploads`, `public-assets`).
+  SELECT-only posture for Gate 2 buckets.
+- **T70**: real `anon` and `authenticated` Supabase Storage clients attempt
+  direct `upload`, `update`/`upsert`, and `remove` against each Gate 2 bucket
+  and must be denied. Service-role bypasses RLS and remains the only writer.
+
+## 11. Out of scope reminders
 
 No final-bucket writes, no PDF pipeline, no AI, no billing, no admin/support
 UI, no business CRM tables, no avatars, no AV scan, no SHA-256 verification,
