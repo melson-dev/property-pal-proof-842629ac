@@ -370,6 +370,8 @@ drop trigger if exists customers_immutability_bu                           on pu
 drop trigger if exists customers_trash_state_guard_bu                      on public.customers;
 drop trigger if exists customers_validate_purge_after_biud                 on public.customers;
 drop trigger if exists customers_validate_contact_workspace_biud           on public.customers;
+drop trigger if exists customers_validate_contact_workspace_bi             on public.customers;
+drop trigger if exists customers_validate_contact_workspace_bu_restore     on public.customers;
 drop trigger if exists customers_validate_restore_uniqueness_bu            on public.customers;
 drop trigger if exists customers_validate_assignment_biud                  on public.customers;
 drop trigger if exists customers_active_row_invariant_aiud                 on public.customers;
