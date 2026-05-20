@@ -441,24 +441,25 @@ Vitest harness (`src/lib/tests/`), dev only.
 
 ---
 
-## 10. Open questions (must answer before SQL)
+## 10. Open questions — all resolved (v3)
 
-Resolved by Codex review:
-- ~~Q1 extensions:~~ Gate 3 will explicitly `create extension if not exists citext / pg_trgm with schema extensions;` in a leading sub-migration. UUIDs use `extensions.gen_random_uuid()`.
-- ~~Q2 contacts vs companies:~~ keep single table with `kind`.
-- ~~Q4 helper redundancy:~~ skip `_internal_user_is_active_workspace_member`; reuse existing helper.
-- ~~Q6 app_events allow-list:~~ extend CHECK (Option A).
-- ~~Q7 owner_user_id:~~ keep, rename to `account_owner_user_id`.
-- ~~Q8 trash cascade:~~ no auto-cascade; trashing contact with active customer is **blocked**.
-- ~~Q9 consent flags:~~ deferred.
-- ~~Q10 platform admin:~~ zero CRM RLS visibility; future audited server fn only.
+| # | Question | Resolution |
+|---|----------|------------|
+| Q1 | `pg_trgm` / `citext` extensions | Explicit `create extension if not exists ... with schema extensions;` in leading sub-migration. |
+| Q2 | contacts vs separate companies table | Single table with `kind` discriminator. |
+| Q3 | `customer_status` enum | `lead_new`, `contacted`, `qualified`, `proposal`, `negotiation`, `won`, `lost`, `inactive`. No `archived`. |
+| Q4 | helper redundancy | Skip `_internal_user_is_active_workspace_member`; reuse existing helper. |
+| Q5 | phone normalizer | Server-side TR-aware, no library (§7.1). DB enforces only safe format. |
+| Q6 | `app_events` allow-list mechanism | Option A — extend CHECK. |
+| Q7 | `owner_user_id` | Keep; renamed to `account_owner_user_id`. |
+| Q8 | trash cascade | No auto-cascade; trash blocked when active customer references contact. |
+| Q9 | consent / DNC flags | Deferred. |
+| Q10 | platform-admin CRM access | Zero RLS visibility; future audited server fn only. |
+| Q11 | `citext` reference | Use `extensions.citext`. Fallback: `text` + normalized columns, decided **before** SQL apply if `extensions.citext` cannot be referenced — never silently swapped. |
+| Q12 | `purge_after` interval | `now() + interval '30 days'`. Purge job deferred. |
+| Q13 | trash reason enum | `user_request`, `duplicate`, `mistake`, `not_relevant`, `other`. No `merge`. |
 
-Still open:
-1. **Q3 `customer_status` enum values.** Confirm the §2.3 list, or trim/extend.
-2. **Q5 Phone normalizer.** (a) `libphonenumber-js` (~140 KB) vs (b) hand-rolled TR-only. Default = (b) for now.
-3. **`citext` type reference.** Confirm whether to reference `extensions.citext` directly in column DDL, or wrap in a `public` domain. Default: reference `extensions.citext` and set `search_path` accordingly in migrations.
-4. **`purge_after` interval default.** What grace period for both tables? (e.g. `interval '30 days'`.) Needed before `*.trash` server fn is implemented.
-5. **`contact.trash` reason enum values.** Proposed: `user_request`, `merge`, `duplicate`, `other`. Confirm.
+No open questions remain. Plan is ready for Codex final review before SQL.
 
 ---
 
