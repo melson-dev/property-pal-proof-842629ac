@@ -1,250 +1,360 @@
-# Gate 1 — Revised Migration Plan (Review-Only)
+# Gate 2 — Storage & Security Baseline (Review-Only, v2)
 
-All 9 corrections from your last message are folded in. Nothing is applied, no files created.
+Revised per your decisions. Review-only: no migrations, no buckets, no code, no UI. After your sign-off this goes to Codex; only after Codex approves do we produce `docs/gate2-migrations/`.
 
----
-
-## A. Revisions Acknowledged
-
-1. **Slug**: `ws_[a-z0-9]{8}` (8 chars, ~2.8e12 space)
-2. **Locale**: `text` column default `'tr'`, CHECK `locale IN ('tr','en')`, named constraint `profiles_locale_check` so future migrations can `DROP CONSTRAINT ... ADD CONSTRAINT` cleanly to add `ru`, `de`, etc.
-3. **Bootstrap admin**: manual reviewed SQL seed by known `user_id` post-verification. No self-registration, no claim UI, no editable metadata.
-4. **Personal workspace owner**: immutable; only created by signup trigger; RLS forbids client INSERT into `workspace_members` as owner of an existing workspace.
-5. **Test harness**: pgTAP-first; SQL-assert fallback acceptable; Vitest later for auth integration only.
-6. **Audit target_user_id**: `uuid NULL`, FK `auth.users(id) ON DELETE SET NULL`. Audit rows survive user deletion. `actor_user_id` same treatment.
-7. **Immutable fields**: BEFORE UPDATE trigger on `workspaces` blocks changes to `slug`, `owner_user_id`, `is_personal`, `created_at`. RLS still gates *who* may update; trigger gates *what* may change.
-8. **Future grant/revoke RPCs**: designed-for, not implemented in Gate 1. Schema and audit table shaped so `grant_platform_admin(target, reason)` / `revoke_platform_admin(target, reason)` can drop in later — requires actor is platform admin, requires reason text, blocks self-revoke, writes audit row in same transaction. Gate 1 only seeds the first admin via reviewed SQL.
-9. **Recursion safety**: addressed in section E.
+**Stack note (confirmed).** Server-mediated flows = TanStack `createServerFn` with `requireSupabaseAuth`. `SUPABASE_SERVICE_ROLE_KEY` stays in `src/lib/*.server.ts` / `*.functions.ts` server paths only; never imported into components, hooks, loaders, or any shared module.
 
 ---
 
-## B. Enums
+## 1. Buckets (reduced scope)
 
-- `workspace_role`: `viewer | agent | admin | owner` (ordinal order = privilege order)
-- `platform_admin_audit_action`: `granted | revoked | seeded`
+All Gate 2 buckets are **private** (`public = false`) except `public-assets`.
 
-(`seeded` distinguishes the Gate 1 bootstrap row from later RPC grants.)
+| Bucket | Purpose | Public? | MIME allow-list | Max object size | Lifecycle |
+|---|---|---|---|---|---|
+| `property-photos` | CRM property images | private | `image/jpeg`, `image/png`, `image/webp`, `image/heic`, `image/heif` | 15 MB | none (app-driven delete) |
+| `generated-documents` | server-generated PDFs (future) | private | `application/pdf` | 25 MB | retain |
+| `temp-uploads` | staging area before commit | private | broad, validated server-side | 25 MB | TTL 24h via cron |
+| `public-assets` | marketing/app static assets only | **public** | image/*, font/*, css | 5 MB | never holds tenant data |
 
----
+**Deferred (NOT created in Gate 2):**
+- ❌ `support-attachments` — defer to support gate
+- ❌ `avatars` — defer until profile UI is built; privacy decision deferred with it
 
-## C. Tables
-
-### `profiles`
-- `id uuid PK` → `auth.users(id) ON DELETE CASCADE`
-- `display_name text NULL`
-- `locale text NOT NULL DEFAULT 'tr'` — CHECK `profiles_locale_check IN ('tr','en')`
-- `timezone text NOT NULL DEFAULT 'Europe/Istanbul'`
-- `created_at timestamptz NOT NULL DEFAULT now()`
-- `updated_at timestamptz NOT NULL DEFAULT now()` (trigger-maintained)
-
-### `workspaces`
-- `id uuid PK DEFAULT gen_random_uuid()`
-- `slug text NOT NULL UNIQUE` — CHECK `slug ~ '^ws_[a-z0-9]{8}$'`
-- `name text NOT NULL` (CHECK length 1..120)
-- `owner_user_id uuid NOT NULL` → `auth.users(id) ON DELETE RESTRICT` (deletion of an owner must be handled explicitly later)
-- `is_personal boolean NOT NULL DEFAULT false`
-- `created_at timestamptz NOT NULL DEFAULT now()`
-- `updated_at timestamptz NOT NULL DEFAULT now()`
-- Partial unique index: `UNIQUE (owner_user_id) WHERE is_personal` — one personal workspace per user.
-
-### `workspace_members`
-- `workspace_id uuid` → `workspaces(id) ON DELETE CASCADE`
-- `user_id uuid` → `auth.users(id) ON DELETE CASCADE`
-- `role workspace_role NOT NULL`
-- `created_at timestamptz NOT NULL DEFAULT now()`
-- PK `(workspace_id, user_id)`
-- Indexes: `(user_id)`, `(workspace_id, role)`
-
-### `platform_admins`
-- `user_id uuid PK` → `auth.users(id) ON DELETE CASCADE`
-- `granted_at timestamptz NOT NULL DEFAULT now()`
-- `granted_by uuid NULL` → `auth.users(id) ON DELETE SET NULL`
-- `reason text NOT NULL` (CHECK length ≥ 3)
-
-### `platform_admin_audit`
-- `id bigserial PK`
-- `action platform_admin_audit_action NOT NULL`
-- `target_user_id uuid NULL` → `auth.users(id) ON DELETE SET NULL`
-- `actor_user_id uuid NULL` → `auth.users(id) ON DELETE SET NULL`
-- `reason text NOT NULL`
-- `created_at timestamptz NOT NULL DEFAULT now()`
-- Index `(target_user_id, created_at DESC)`
+### 1a. `generated-documents` clarification
+Gate 2 creates the **private bucket and RLS policy baseline only**. **No** PDF generation pipeline, **no** `documents` metadata table, **no** document UI, **no** version-row table. The bucket exists so that when the documents gate ships later, the storage substrate (bucket + path convention + RLS + signed-URL contract) is already validated. The `storage.uploadInit` / `commitUpload` / `signedReadUrl` contract will accept `generated-documents` as a target bucket so future PDF code has no schema work to do.
 
 ---
 
-## D. Triggers
+## 2. Path conventions
 
-1. **`set_updated_at`** — generic BEFORE UPDATE on `profiles`, `workspaces`.
-2. **`on_auth_user_created`** — AFTER INSERT on `auth.users`, SECURITY DEFINER, idempotent:
-   - INSERT into `profiles` (ON CONFLICT DO NOTHING).
-   - Generate `slug` via loop with retry (collision-safe).
-   - INSERT personal `workspaces` row (`is_personal = true`, `owner_user_id = NEW.id`); skip if user already has a personal workspace.
-   - INSERT `workspace_members(workspace_id, user_id, 'owner')` ON CONFLICT DO NOTHING.
-   - Wrapped so a partial failure doesn't break auth signup; logs via `RAISE WARNING`.
-3. **`workspaces_block_immutable_fields`** — BEFORE UPDATE on `workspaces`:
-   - If `NEW.slug <> OLD.slug` OR `NEW.owner_user_id <> OLD.owner_user_id` OR `NEW.is_personal <> OLD.is_personal` OR `NEW.created_at <> OLD.created_at` → `RAISE EXCEPTION`.
-4. **`workspace_members_block_owner_demotion`** — BEFORE UPDATE/DELETE on `workspace_members`:
-   - Prevent removing/demoting the sole `owner` row of a personal workspace.
-   - Prevent any role change on the personal workspace owner membership.
+Tenant buckets use a workspace-rooted prefix. First segment after the bucket is always `workspace/{workspace_id}/…`. Policies extract workspace_id via `split_part(name,'/',2)::uuid` inside a helper that returns `null` on parse failure.
 
----
+```
+property-photos:       workspace/{workspace_id}/properties/{property_id}/photos/{photo_id}.{ext}
+generated-documents:   workspace/{workspace_id}/documents/{document_id}/v{version}.pdf
+temp-uploads:          workspace/{workspace_id}/uploads/{uid}/{nanoid}.{ext}
+public-assets:         marketing/...   (NO workspace_id; NO tenant data)
+```
 
-## E. Helper Functions & Recursion Safety
-
-All helpers are `SECURITY DEFINER`, `STABLE`, `SET search_path = public, pg_temp`, owned by a role whose privileges are limited to the needed tables. Recursion is avoided because **SECURITY DEFINER functions execute with the owner's rights and RLS is not re-evaluated for queries they issue against tables they own** (we explicitly do not enable `FORCE ROW LEVEL SECURITY` on these tables, and the function owner is not subject to the policies).
-
-- `is_workspace_member(_workspace_id uuid, _user_id uuid) → boolean`
-  - `SELECT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = _workspace_id AND user_id = _user_id)`
-  - Safe: policies on `workspace_members` call this function, but the function bypasses those policies via SECURITY DEFINER. No recursion.
-
-- `has_workspace_role(_workspace_id uuid, _user_id uuid, _role workspace_role) → boolean`
-  - Exact role match. Same recursion argument.
-
-- `has_min_workspace_role(_workspace_id uuid, _user_id uuid, _min workspace_role) → boolean`
-  - Uses enum ordinal comparison.
-
-- `is_platform_admin(_user_id uuid) → boolean`
-  - `SELECT EXISTS (SELECT 1 FROM platform_admins WHERE user_id = _user_id)`
-  - **Critical**: `platform_admins` policies will reference `is_platform_admin(auth.uid())`. This is safe because:
-    1. The function is SECURITY DEFINER; its internal SELECT runs as the function owner.
-    2. We do **not** set `FORCE ROW LEVEL SECURITY` on `platform_admins`, so the owner's SELECT is not filtered by RLS.
-    3. Therefore the policy → function → table chain terminates without re-entering policy evaluation.
-  - Verified by explicit pgTAP test: anonymous role calling `is_platform_admin` on a seeded user returns `true` without recursion error.
-
-- `current_user_is_platform_admin() → boolean` thin wrapper around `is_platform_admin(auth.uid())` for policy readability.
-
-All four are `REVOKE EXECUTE ... FROM public` then `GRANT EXECUTE ... TO authenticated, anon` as appropriate (anon does not need workspace helpers).
+Rules:
+- IDs in paths are UUIDs (lowercase, hyphenated) or short opaque ids minted server-side.
+- Client never chooses the leaf filename for tenant buckets — server mints it during `uploadInit`.
+- The `{workspace_id}` segment must match the workspace the caller proved membership in; mismatch → 403 at the server fn AND at storage RLS.
+- File extensions whitelisted server-side; MIME re-verified server-side via HEAD after upload (`commitUpload`).
 
 ---
 
-## F. RLS Policies (summary; full SQL in next document)
+## 3. Access model
 
-RLS enabled on all four public tables. No `FORCE ROW LEVEL SECURITY` (so SECURITY DEFINER helpers work).
+- All CRM buckets private. No `public.read` policy on tenant buckets.
+- **Read:** only via short-lived signed URL returned by an auth'd server fn.
+- **Write:** only via signed upload URL returned by `uploadInit`, scoped to a pre-computed object key.
+- **Client never calls `supabase.storage.createSignedUrl` directly.** Anon key never reaches storage signing. Service-role key never leaves server fns.
+- **Cross-workspace access blocked at three layers:** (1) server fn checks `current_user_is_workspace_member`; (2) storage.objects RLS re-checks `workspace_id` derived from `name`; (3) the signed URL itself grants only the exact object key.
+- **Platform admin: metadata visibility only.** Platform admin can SELECT `storage.objects` rows (filename, size, content_type, bucket_id, created_at) across tenant buckets but **cannot obtain signed URLs for tenant private files** in Gate 2. No "support download" RPC. Deferred entirely.
 
-### `profiles`
-- SELECT: `id = auth.uid() OR current_user_is_platform_admin()`
-- UPDATE: `id = auth.uid()` (WITH CHECK same; `id` not in updatable column set via trigger guard if needed)
-- INSERT: blocked from client (trigger inserts). Optional policy denies all.
-- DELETE: blocked (cascade only from `auth.users`).
-
-### `workspaces`
-- SELECT: `is_workspace_member(id, auth.uid()) OR current_user_is_platform_admin()`
-- UPDATE: `has_min_workspace_role(id, auth.uid(), 'admin') OR current_user_is_platform_admin()` — immutability enforced by trigger, not policy.
-- INSERT: blocked from client in Gate 1 (only signup trigger creates workspaces). Team workspace creation lands in a later gate via RPC.
-- DELETE: blocked in Gate 1.
-
-### `workspace_members`
-- SELECT: `is_workspace_member(workspace_id, auth.uid()) OR current_user_is_platform_admin()`
-- INSERT: blocked from client in Gate 1. Future invite RPC will handle. Explicitly prevents user from inserting themselves as `owner` of an existing workspace.
-- UPDATE: blocked from client in Gate 1.
-- DELETE: blocked from client in Gate 1.
-
-### `platform_admins`
-- SELECT: `current_user_is_platform_admin()` only.
-- INSERT/UPDATE/DELETE: blocked from client (`USING (false)`). Only seed SQL and future `grant_platform_admin` / `revoke_platform_admin` SECURITY DEFINER RPCs may write.
-
-### `platform_admin_audit`
-- SELECT: `current_user_is_platform_admin()`.
-- INSERT/UPDATE/DELETE: blocked from client. Writes only via SECURITY DEFINER RPC or seed.
+### Signed URL TTLs (approved)
+- read default: **300 s**
+- read max: **3600 s** (server fn rejects requests above this)
+- write/upload: **900 s**
 
 ---
 
-## G. Bootstrap / Seed Approach
+## 4. How Supabase Storage signed URLs interact with `storage.objects` RLS and our server authority (for Codex)
 
-1. First admin signs up via normal flow → email verified.
-2. Operator runs reviewed SQL (in a migration or one-off seed file under `supabase/seeds/`):
-   ```
-   -- pseudo: real SQL drafted in next doc
-   INSERT platform_admins(user_id, granted_by, reason) VALUES (<known uuid>, NULL, 'Initial bootstrap');
-   INSERT platform_admin_audit(action, target_user_id, actor_user_id, reason)
-     VALUES ('seeded', <known uuid>, NULL, 'Initial bootstrap');
-   ```
-3. All subsequent grants go through (future) `grant_platform_admin` RPC.
+This section exists specifically so Codex can audit the security model before any SQL is written.
 
-The seed file is reviewed in PR; the `<known uuid>` is supplied at apply time, not committed.
+### 4a. What a Supabase signed URL actually is
+A signed URL is a time-limited HMAC-bearing URL generated by the Storage service. Once issued, the URL grants the holder direct access to the underlying S3-style object **without re-checking RLS or the caller's JWT at use time**. Authority is decided at the moment of signing; the URL is a bearer credential thereafter.
 
----
+**Implications for our model:**
+- The decisive authorization gate is **the act of issuing the signed URL**, not RLS at download/upload time.
+- Therefore the signing call MUST happen on the server, MUST be wrapped in our own membership/role check, and MUST log the issuance to `app_events`.
+- If a signed URL leaks (logs, network capture, user forwarding), an attacker can hit the object until expiry. This is why TTLs are short (read 300s default).
 
-## H. Test Plan (pgTAP-first)
+### 4b. Read path (download)
+1. Client calls `storage.signedReadUrl({ bucket, object_key, ttl_seconds? })`.
+2. Server fn (`requireSupabaseAuth`):
+   - parses `workspace_id` out of `object_key`,
+   - calls `current_user_is_workspace_member(workspace_id)` — denies if false,
+   - rate-limits via `storage.signed_url.read` counter — 429 if over,
+   - calls `supabaseAdmin.storage.from(bucket).createSignedUrl(object_key, ttl)`,
+   - records `storage.signed_url_issued` in `app_events` (workspace_id, bucket, object_key, ttl, NOT the URL itself),
+   - returns `{ url, expires_at }`.
+3. Client `fetch(url)` goes **directly to Storage**, bypasses our server. RLS on `storage.objects` is **not consulted** for the signed-URL download.
+4. The `storage.objects` SELECT policy still matters as **defense-in-depth** for: list operations, `getPublicUrl` misuse, any future code path that queries the table directly.
 
-Test groups:
+### 4c. Write path (upload)
+1. Client calls `storage.uploadInit({ bucket, workspace_id, target, mime, size_bytes })`.
+2. Server fn validates membership (role ≥ agent), validates MIME against bucket allow-list, validates size, rate-limits via `storage.upload_init`, mints the deterministic `object_key`, calls `supabaseAdmin.storage.from(bucket).createSignedUploadUrl(object_key)`, records `storage.upload_init`, returns `{ object_key, signed_upload_url, expires_at, max_bytes }`.
+3. Client PUTs the file bytes to `signed_upload_url`. Storage accepts it because the signed upload URL is itself a bearer credential. **`storage.objects` INSERT RLS is NOT exercised on this code path** — the upload arrives via the signing service, not as an authenticated REST insert.
+4. Client calls `storage.commitUpload({ bucket, object_key })`. Server HEADs the object, verifies MIME/size match the originally-signed contract, records `storage.upload_committed`. If the HEAD fails or MIME mismatches, server deletes the object via `supabaseAdmin` and returns an error.
 
-1. **Signup atomicity**
-   - Inserting an `auth.users` row creates exactly one `profiles`, one personal `workspaces`, one `workspace_members(owner)`.
-   - Re-running trigger is idempotent (no duplicate personal workspace, partial unique index holds).
-2. **Slug shape & uniqueness**
-   - Generated slug matches `^ws_[a-z0-9]{8}$`.
-   - Forced collision path retries and succeeds.
-3. **Tenancy isolation**
-   - User A cannot SELECT user B's workspace, members, profile.
-   - User A cannot UPDATE user B's workspace name even with crafted payload.
-4. **Immutable field trigger**
-   - UPDATE attempting to change `slug`, `owner_user_id`, `is_personal`, `created_at` → exception, regardless of caller role.
-   - UPDATE to `name` by admin/owner succeeds.
-5. **Personal workspace owner immutability**
-   - DELETE/UPDATE on the personal-workspace owner membership → exception.
-6. **workspace_members client INSERT blocked**
-   - Authenticated user cannot insert self as `owner` into another user's workspace.
-7. **Platform admin**
-   - Non-admin SELECT on `platform_admins` returns 0 rows.
-   - Admin SELECT returns all rows.
-   - `is_platform_admin` returns expected boolean for seeded vs unseeded user without recursion error (explicit recursion regression test).
-8. **Audit survival**
-   - Insert audit row referencing target user → DELETE the user → audit row remains, `target_user_id` is NULL.
-9. **Helper recursion regression**
-   - Each helper called from within an RLS policy context completes in < N ms and returns correct result (smoke test that no infinite recursion was reintroduced).
-10. **Locale constraint extensibility**
-    - DROP + re-ADD `profiles_locale_check` to `('tr','en','ru')` in a test transaction succeeds and accepts `'ru'`.
+### 4d. Delete path
+1. Client calls `storage.deleteObject({ bucket, object_key })`.
+2. Server fn validates `current_user_has_min_workspace_role(ws, 'agent')`, calls `supabaseAdmin.storage.from(bucket).remove([object_key])`, records `storage.delete`.
+3. As with upload, the storage.objects DELETE RLS is **not exercised** on this path; the admin client bypasses RLS.
 
-If pgTAP setup is friction-heavy in the Supabase environment, the same coverage is delivered as numbered SQL assert scripts (`DO $$ BEGIN ASSERT ... END $$;`).
+### 4e. The honest truth about INSERT/UPDATE/DELETE RLS on `storage.objects`
+Because every write/delete goes through `supabaseAdmin` (service role, RLS bypassed), our INSERT/UPDATE/DELETE policies on `storage.objects` are **defense-in-depth only** in Gate 2. They become load-bearing if:
+- a future code path uses the user-authenticated supabase client to call `storage.from(...).upload(...)` or `.remove(...)`,
+- the supabaseAdmin client is ever accidentally exposed,
+- a developer adds a feature that bypasses the server-fn contract.
+
+**This is a Codex review question** (carried into §13): should Gate 2 ship full INSERT/UPDATE/DELETE policies as defense-in-depth, or only SELECT policies + explicit "no INSERT/UPDATE/DELETE by client roles" RLS posture? Recommendation: **ship full policies as defense-in-depth** so a future mistake doesn't silently enable cross-workspace writes.
+
+### 4f. SELECT policy IS load-bearing
+The SELECT policy on `storage.objects` IS actually consulted whenever any user-authenticated client reads the table — for example a future "list my property photos" feature that uses `supabase.storage.from('property-photos').list('workspace/{ws}/properties/{p}/photos/')`. That call uses the user JWT and goes through RLS. So the SELECT policy must be correct on day one.
 
 ---
 
-## I. Risks
+## 5. RLS / storage policy strategy
 
-| Risk | Mitigation |
-|---|---|
-| Signup trigger failure breaks auth | Trigger wraps inserts in `BEGIN ... EXCEPTION WHEN OTHERS THEN RAISE WARNING`; auth row still created; cleanup job (later gate) backfills missing profile/workspace. |
-| SECURITY DEFINER over-privilege | Functions owned by dedicated low-privilege role; `search_path` pinned; `REVOKE ALL FROM public` then grant only to `authenticated`/`anon` as needed. |
-| Helper recursion regression | Explicit pgTAP recursion test (group 9); we do **not** enable `FORCE ROW LEVEL SECURITY` on the four tables. |
-| Slug collision | 8-char space (~2.8e12) + retry loop in trigger + UNIQUE constraint as ultimate guard. |
-| First admin seed leaks into repo | UUID supplied at apply time, never committed; seed file template uses placeholder. |
-| Future `grant_platform_admin` RPC accidentally bypassed | Gate 1 already blocks client INSERT on `platform_admins`; only SECURITY DEFINER code paths can write. |
-| Audit table grows unbounded | Acceptable for V1; partition/retention in later hardening gate. |
+Three private helpers added (all `SECURITY DEFINER`, `SET search_path = ''`, never granted to client roles):
+
+```sql
+private._internal_storage_workspace_id(name text) returns uuid
+  -- returns split_part(name,'/',2)::uuid only when name like 'workspace/%/%',
+  -- and only when the captured segment is a valid uuid; else returns null.
+
+private._internal_can_access_workspace_object(name text) returns boolean
+  -- returns false when _internal_storage_workspace_id(name) is null;
+  -- else calls _internal_is_workspace_member(ws, auth.uid()).
+
+private._internal_storage_path_matches_workspace(name text, _ws uuid) returns boolean
+  -- equality check used by INSERT/UPDATE WITH CHECK predicates.
+```
+
+No new `public.current_user_*` wrappers — storage.objects policies call `private._internal_*` directly (policy expressions run as the table owner; this is the Supabase-recommended pattern for `storage.objects`).
+
+Per tenant bucket (`property-photos`, `generated-documents`, `temp-uploads`):
+
+| Op | role | predicate |
+|---|---|---|
+| SELECT | authenticated | `bucket_id = '<bucket>' AND private._internal_can_access_workspace_object(name)` |
+| INSERT | authenticated | `bucket_id = '<bucket>' AND private._internal_can_access_workspace_object(name)` (defense-in-depth — see §4e) |
+| UPDATE | authenticated | same predicate; metadata-only changes (no path rename) |
+| DELETE | authenticated | `bucket_id = '<bucket>' AND _internal_has_min_workspace_role(ws, 'agent')` |
+| SELECT (platform admin) | authenticated | `bucket_id IN (tenant buckets) AND current_user_is_platform_admin()` — metadata only; no download (Storage download still requires signed URL, which our server fn refuses for non-members) |
+
+`public-assets`:
+- SELECT to `anon, authenticated` — `bucket_id = 'public-assets'`.
+- INSERT/UPDATE/DELETE restricted to `current_user_is_platform_admin()` (or deferred to a future admin RPC — see Q in §13).
+
+**Convention reaffirmed:** future CRM RLS policies must NOT add `OR current_user_is_platform_admin()` by default. This is a Core memory rule.
 
 ---
 
-## J. Rollback Considerations
+## 6. `app_events` (minimal, append-only)
 
-- Each Gate 1 migration is single-purpose and reversible:
-  - `down`: DROP POLICY → DROP TRIGGER → DROP FUNCTION → DROP TABLE (reverse dep order) → DROP TYPE.
-- `auth.users` is untouched structurally; only a trigger is attached and can be dropped cleanly.
-- Seed inserts to `platform_admins` are reversible via DELETE + matching audit row.
-- Because no business tables exist yet, full Gate 1 rollback is low-risk. We will still take a logical backup before applying in production.
-- Locale CHECK is named so future migrations alter it without table rewrite.
+```
+public.app_events (
+  id            bigserial primary key,
+  occurred_at   timestamptz not null default now(),
+  workspace_id  uuid null,
+  actor_user_id uuid null,
+  event_type    text not null,
+  subject_type  text null,
+  subject_id    text null,
+  ip_hash       text null,
+  user_agent    text null,
+  metadata      jsonb not null default '{}'::jsonb
+)
+```
+
+- RLS on. SELECT visible to workspace members (`workspace_id IS NULL OR current_user_is_workspace_member(workspace_id)`) and platform admins.
+- Append-only trigger mirrors `platform_admin_audit` (block UPDATE and DELETE).
+- No FK to `auth.users` (consistent with audit-table convention; preserves immutability if a user is later deleted).
+- Indexes: `(workspace_id, occurred_at desc)`, `(event_type, occurred_at desc)`.
+
+**Gate 2 event types (closed set):**
+- `storage.upload_init`
+- `storage.signed_url_issued`
+- `storage.upload_committed`
+- `storage.delete`
+- `storage.cleanup_temp`
+
+Auth sign-in / sign-out events **deferred** (no Gate 2 use case yet).
+
+**PII-safe logging (enforced by `recordEvent` allow-list per event_type):**
+- ❌ Never: raw notes, AI prompts/completions, document contents, file bytes, full addresses, payment card data, passwords/tokens, raw email body, **raw IP**, **the signed URL itself**.
+- ✅ Always allowed in `metadata`: ids, sizes (bytes), durations (ms), bucket_id, object_key (path is not PII per our path convention), ttl_seconds, error codes, hashes.
+- Each event_type declares its own allow-list of `metadata` keys; `recordEvent` rejects anything else at the server layer (before any DB insert).
 
 ---
 
-## K. What is explicitly NOT in Gate 1
+## 7. Rate limiting / abuse primitives
 
-- Team workspace creation, invites, role changes (later gate, via RPCs).
-- `grant_platform_admin` / `revoke_platform_admin` RPC implementation (designed-for, not built).
-- Any business domain table (contacts, properties, deals, etc.).
-- Storage buckets, signed URL flows.
-- Billing, Iyzico, AI gateway, PDF.
-- Admin panel UI, support UI, public landing.
-- i18n switcher UI (only the `locale` column lands).
-- Vitest integration suites (later).
+**Workspace-scoped only.** No per-user limits in Gate 2.
+
+```
+public.rate_limit_counters (
+  workspace_id uuid not null,
+  key          text not null,
+  window_start timestamptz not null,
+  count        int  not null,
+  primary key (workspace_id, key, window_start)
+)
+```
+
+Increment-and-check via `private._internal_rate_check(_ws uuid, _key text, _limit int, _window_seconds int) returns boolean` — a single UPSERT … RETURNING to avoid races.
+
+Approved Gate 2 limits (workspace per hour):
+- `storage.signed_url.read` → **600**
+- `storage.signed_url.write` → **200**
+- `storage.upload_init` → **200**
+
+**Strictly abuse protection.** No plan-limit enforcement here — plan limits land in the billing gate using a different table and different semantics. Documented as such in the security note so this primitive doesn't get repurposed accidentally.
+
+A nightly cron purges `rate_limit_counters` rows older than 7 days.
 
 ---
 
-## L. Open items before SQL drafting
+## 8. Server-function contracts
 
-Please confirm or correct:
+All under `src/lib/storage.functions.ts`, all `requireSupabaseAuth`, all input-validated with zod, all logged via `recordEvent`. Helpers in `src/lib/storage.server.ts`. Service-role-using files are `*.server.ts` or `*.functions.ts` only, and contain only server-fn declarations + their imports (per the import-graph rule for `client.server`).
 
-1. `workspaces.owner_user_id ON DELETE RESTRICT` (vs CASCADE). RESTRICT forces explicit handling when deleting a user who owns workspaces — safer for V1.
-2. `platform_admin_audit_action` includes `seeded` as a distinct value from `granted`. OK?
-3. Seed file location `supabase/seeds/0001_bootstrap_platform_admin.sql` (gitignored template + reviewed apply), vs inlining into a migration. Preference?
-4. pgTAP extension install: Supabase allows it; OK to add `CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;` in a dev-only migration, not in prod?
+```
+storage.uploadInit({ bucket, workspace_id, target: {kind, ids}, mime, size_bytes })
+  -> { object_key, signed_upload_url, expires_at, max_bytes }
 
-Once you confirm items 1–4, I will produce the actual SQL migration files as the next review-only document (enums, tables, functions, triggers, policies, seed template, pgTAP tests) — still nothing applied.
+storage.signedReadUrl({ bucket, object_key, ttl_seconds? })
+  -> { url, expires_at }
+
+storage.commitUpload({ bucket, object_key })
+  -> { ok, size, mime, sha256 }
+
+storage.deleteObject({ bucket, object_key })
+  -> { ok }
+
+(internal, cron-only) cleanupTempUploads()
+  -> { deleted_count }
+```
+
+The cron-only `cleanupTempUploads` is **not** a `createServerFn`. It lives at `src/routes/api/public/cron/cleanup-temp-uploads.ts` (TanStack server route, HMAC-verified via `CRON_HMAC_SECRET`). Not user-callable.
+
+Secret to add in Gate 2 (and ONLY when we move from plan to apply):
+- `CRON_HMAC_SECRET`
+
+No new third-party dependencies. No client code changes in Gate 2.
+
+---
+
+## 9. Tests (all must pass before Gate 2 closes)
+
+Run via a single `bun` verification script using **real authenticated sessions** (sign-in flow). Three personas: workspace-A member (agent), workspace-B member (viewer), platform admin (not a workspace member).
+
+| # | Test | Expected |
+|---|---|---|
+| T1 | anon SELECT on `storage.objects` for any tenant bucket | denied |
+| T2 | authenticated non-member SELECT on `workspace/{other_ws}/...` row | denied (RLS) |
+| T3 | member SELECT on own-workspace object row | allowed |
+| T4 | `storage.signedReadUrl` called for an object in a workspace the caller is not a member of | 403; no URL issued; no `signed_url_issued` event recorded |
+| T5 | `storage.signedReadUrl` for own-workspace object | 200; URL valid; event recorded; URL itself NOT in event metadata |
+| T6 | `storage.uploadInit` with forged `workspace_id` not matching session membership | 403 |
+| T7 | After legitimate signed upload to `workspace/A`, member of `workspace/B` calls `storage.signedReadUrl` for that key | 403 |
+| T8 | Platform admin (not a member) calls `storage.signedReadUrl` for tenant file | 403 (no download path) |
+| T9 | Platform admin SELECT `storage.objects` metadata for tenant bucket | allowed (rows visible) |
+| T10 | `temp-uploads` cleanup cron removes objects older than 24h | older gone, newer remain |
+| T11 | 201st `storage.uploadInit` in window for workspace | 429; no signed URL; counter incremented |
+| T12 | UPDATE or DELETE on `app_events` from any role (including service-role through the trigger) | denied |
+| T13 | `recordEvent` invoked with a metadata key outside the allow-list for that event_type | rejected at server fn; no DB row written |
+| T14 | anon SELECT on `public-assets` object | allowed |
+| T15 | Attempt to write a tenant-shaped path (`workspace/{ws}/...`) into `public-assets` | rejected by app convention; if attempted via admin client (which would bypass), test must demonstrate convention check in server fn before signing |
+| T16 | `commitUpload` after a HEAD MIME mismatch | object deleted by server; error returned; no `upload_committed` event |
+
+---
+
+## 10. Migration / file plan (only produced after your sign-off + Codex sign-off)
+
+```
+0010_gate2_storage_buckets.sql           buckets + bucket config rows
+0011_gate2_storage_helpers.sql           private._internal_storage_* helpers
+0012_gate2_storage_policies.sql          per-bucket RLS on storage.objects
+0013_gate2_app_events.sql                app_events table + RLS + append-only trigger
+0014_gate2_rate_limit.sql                rate_limit_counters + _internal_rate_check
+0015_gate2_grants.sql                    grants for any new public symbols (likely none)
+```
+
+Code (server only):
+```
+src/lib/storage.functions.ts     uploadInit, signedReadUrl, commitUpload, deleteObject
+src/lib/storage.server.ts        path parsing, MIME check, HEAD verify, allow-lists
+src/lib/events.functions.ts      recordEvent (server-only)
+src/lib/events.server.ts         per-event metadata allow-lists
+src/lib/rate-limit.server.ts     wrapper around _internal_rate_check
+src/routes/api/public/cron/cleanup-temp-uploads.ts   HMAC-verified cron endpoint
+```
+
+---
+
+## 11. RLS / storage policy test plan (process)
+
+- Same protocol as Gate 1: real authenticated sessions via JS client; no shortcuts through the privileged migration role.
+- Supabase linter run after each of 0011/0012/0013/0014; any new warning must be either fixed or explicitly accepted in the Gate 2 security note (with reason).
+- A failing test blocks Gate 2 close. No partial close.
+
+---
+
+## 12. Risks
+
+1. **Path-derivation policy fragility.** Helper returns `null` on parse failure; policies treat `null` workspace_id as deny. Add fuzz cases (missing prefix, non-UUID, trailing slash, very long path) to T-set.
+2. **INSERT/UPDATE/DELETE RLS is defense-in-depth, not the primary gate** (see §4e). The primary gate is the server-fn membership check at signing time. A regression that exposes `supabaseAdmin` or moves to user-client storage writes would silently rely on the defense-in-depth layer — Codex should weigh in on whether we should additionally lock the user-authenticated supabase client out of `storage.from(...).upload(...)` entirely via a deny-all client INSERT policy as a third layer. Carried to §13.
+3. **`temp-uploads` cleanup depends on an external cron.** Until configured, orphaned temp objects accumulate. Mitigation: ship route + HMAC + a manual dev-only invocation pattern; document the external cron config separately.
+4. **Platform-admin metadata visibility can still leak via filenames.** Mitigation already baked in: server mints opaque object keys; user-facing filename never appears in the path. Reaffirmed in §2.
+5. **`rate_limit_counters` growth.** Nightly purge of `window_start < now() - 7d` (added to the same cron route, separate handler).
+6. **No AV scan.** Out of scope; accepted risk; documented.
+7. **Signed URL leakage** (logs, screen shares, browser history). Mitigated by short TTLs and never logging the URL itself in `app_events`.
+8. **HEIC/HEIF browser display.** Some browsers can't render HEIC/HEIF inline; upload is allowed but rendering will require a future transcode step. Out of scope for Gate 2; documented so the property UI gate plans for it.
+
+---
+
+## 13. Questions for Codex (before any SQL is written)
+
+1. **§4e:** Ship full INSERT/UPDATE/DELETE policies on `storage.objects` as defense-in-depth (current recommendation), or only SELECT policies plus an explicit deny-by-default posture for user-client writes? Or both: full policies + a separate deny-INSERT policy for user-authenticated clients?
+2. **`public-assets` write authority:** restrict to `current_user_is_platform_admin()` policies, or defer all writes to a future admin RPC and leave `public-assets` write-locked at the policy level in Gate 2?
+3. **Helper placement:** `private._internal_storage_*` helpers — confirm they should live in `private` schema (consistent with Gate 1) and be referenced directly from `storage.objects` policies, given that storage policies run as the storage table owner. Any reason to expose a public wrapper for `_internal_can_access_workspace_object` for ergonomic reasons elsewhere?
+4. **Path parser:** is `split_part(name,'/',2)::uuid` inside a `try`-style PL/pgSQL block (with `EXCEPTION WHEN invalid_text_representation THEN return null`) the right shape, or do we prefer a regex pre-check (`name ~ '^workspace/[0-9a-f]{8}-...'`) before the cast?
+5. **`commitUpload` MIME verification:** is server-side HEAD sufficient (Storage returns the content-type the uploader sent), or do we need to read the first N bytes to magic-number-check? Recommendation: HEAD-only in Gate 2; magic-number check is a Gate 3 hardening if needed.
+6. **`recordEvent` allow-list location:** in code (`src/lib/events.server.ts`) vs in DB (per-event-type table with a check trigger). Recommendation: code for Gate 2 (simpler, faster to iterate); promote to DB-enforced in a later gate when more components write events.
+7. **Cron route auth:** HMAC over `X-Cron-Signature: sha256=<hex>` of the raw body using `CRON_HMAC_SECRET`, with `timingSafeEqual`. Confirm scheme before we write it.
+8. **`rate_limit_counters` purge:** nightly cron OK, or prefer pg_cron inside Supabase? Recommendation: external cron via the same HMAC'd route for symmetry with `cleanupTempUploads`.
+
+---
+
+## 14. Explicitly out of scope for Gate 2
+
+- ❌ contacts / customers / properties / deals / tickets business tables
+- ❌ photo upload UI, property gallery, document viewer
+- ❌ PDF generation, documents metadata table, documents UI
+- ❌ AI features, AI gateway wiring
+- ❌ billing / iyzico / plan-limit enforcement (rate limit ≠ plan limit)
+- ❌ admin panel UI
+- ❌ support ticket UI, `support-attachments` bucket
+- ❌ avatars bucket and avatar UI
+- ❌ per-user rate limits (workspace-only in Gate 2)
+- ❌ AV scanning
+- ❌ image transcode / thumbnails / EXIF stripping
+- ❌ auth sign-in/sign-out events in `app_events`
+
+---
+
+## 15. What Codex should review before SQL/storage policies are applied
+
+1. Path-derivation helper correctness across malformed inputs (Q4 above).
+2. Policy expression completeness — every bucket has explicit SELECT/INSERT/UPDATE/DELETE policies (or explicit deny posture); no implicit gaps; platform-admin policy is SELECT-only and does not enable download.
+3. Signed-URL authority model (§4) — confirm signing never bypasses workspace membership check, even for platform admin; confirm signed URL itself never lands in `app_events`.
+4. INSERT/UPDATE/DELETE-as-defense-in-depth posture (Q1, §4e) — decide and document.
+5. `app_events` append-only trigger mirrors `platform_admin_audit` and cannot be subverted via service-role API (T12).
+6. `recordEvent` per-event-type metadata allow-lists; confirm PII denylist in §6 is complete.
+7. `_internal_rate_check` atomicity — single UPSERT … RETURNING; no read-modify-write race.
+8. Bucket public/private posture verified post-apply (`public-assets` is the only `public=true`).
+9. No FK from `app_events` to `auth.users` (matches audit-table convention).
+10. Supabase linter delta: no new `SECURITY DEFINER` symbols beyond the three `private._internal_storage_*` helpers and `_internal_rate_check` (all `SET search_path = ''`); accepted-warnings list updated.
+11. Convention re-check: no `OR current_user_is_platform_admin()` snuck into a future-CRM-shaped policy.
+12. Service-role import-graph hygiene: any file importing `@/integrations/supabase/client.server` is named `*.server.ts` or `*.functions.ts`, lives in `src/lib/`, contains only server-fn declarations + imports, and is never reachable from a component, hook, loader, or shared module.
+
+---
+
+**Status:** review-only, v2. Stopping here. No buckets, no migrations, no code files, no secrets requested, no UI. Awaiting your final OK to forward to Codex; only after Codex sign-off do we produce `docs/gate2-migrations/` for another round of your review before any apply.
