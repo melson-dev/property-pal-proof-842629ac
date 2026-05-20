@@ -224,12 +224,17 @@ describe('uploadInit strict audit failure', () => {
 // =================================================================
 describe('signedReadUrl on temp-uploads', () => {
   let tempKey: string;
+  let uploadUrl: string;
 
   beforeAll(async () => {
-    const out = (await handleUploadInit(uploadInput(F.ws1.id), ctxFor(F.agent))) as {
+    const out = (await handleUploadInit(uploadInput(F.ws1.id, 'image/png', 4), ctxFor(F.agent))) as {
       temp_object_key: string;
+      signed_upload_url: string;
     };
     tempKey = out.temp_object_key;
+    uploadUrl = out.signed_upload_url;
+    // Real object must exist before createSignedUrl will succeed.
+    await putBlob(uploadUrl, new Uint8Array([1, 2, 3, 4]), 'image/png');
   });
 
   it('T9: same actor (uploader) can get signed read url', async () => {
