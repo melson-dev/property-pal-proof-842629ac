@@ -43,8 +43,9 @@ function buildRow(args: RecordEventArgs) {
     actor_user_id: args.actor_user_id,
     subject_type: args.subject_type ?? null,
     subject_id: args.subject_id ?? null,
-    metadata: filtered,
+    metadata: filtered as never,
   };
+
 }
 
 /**
