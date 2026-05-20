@@ -15,9 +15,11 @@
 -- Idempotency: this migration assumes the v5.3-adjusted-as-applied state
 -- documented in the Gate 1 factual state report. It is not re-runnable as a
 -- no-op once the public parameterized helpers are dropped.
+--
+-- Transaction handling: the Lovable/Supabase migration runner wraps each
+-- migration file in a single transaction. Explicit BEGIN/COMMIT here would
+-- conflict with that wrapper, so we rely on the runner's transaction.
 -- =============================================================================
-
-begin;
 
 -- -----------------------------------------------------------------------------
 -- 1) PRIVATE INTERNAL HELPERS
@@ -302,7 +304,7 @@ declare
   v_slug         text;
   v_ws_id        uuid;
   v_attempts     int := 0;
-  v_max_attempts int := 5;
+  v_max_attempts int := 8;
   v_display_name text;
   v_ws_name      text;
   v_constraint   text;
@@ -364,7 +366,6 @@ $$;
 -- Trigger binding is unchanged (still wired to auth.users via 0006); the
 -- CREATE OR REPLACE above swaps the body in place.
 
-commit;
 
 -- =============================================================================
 -- END 0009_gate1_corrective_spec_alignment.sql

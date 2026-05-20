@@ -162,26 +162,23 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      current_user_is_platform_admin: { Args: never; Returns: boolean }
-      has_min_workspace_role: {
+      current_user_has_min_workspace_role: {
         Args: {
           _min: Database["public"]["Enums"]["workspace_role"]
-          _user_id: string
           _workspace_id: string
         }
         Returns: boolean
       }
-      has_workspace_role: {
+      current_user_has_workspace_role: {
         Args: {
           _role: Database["public"]["Enums"]["workspace_role"]
-          _user_id: string
           _workspace_id: string
         }
         Returns: boolean
       }
-      is_platform_admin: { Args: { _user_id: string }; Returns: boolean }
-      is_workspace_member: {
-        Args: { _user_id: string; _workspace_id: string }
+      current_user_is_platform_admin: { Args: never; Returns: boolean }
+      current_user_is_workspace_member: {
+        Args: { _workspace_id: string }
         Returns: boolean
       }
     }
