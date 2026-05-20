@@ -32,9 +32,24 @@ src/routes/api/public/cron/
 
 ### Import boundary rules (enforced)
 
+- `storage.functions.ts` MUST NOT:
+  - import `@/integrations/supabase/client.server` (service-role client) —
+    directly or transitively at module scope.
+  - import any `*.server.ts` module at module scope.
+  - re-export anything from any `*.server.ts` module.
+  - use `export * from ...` (any source) — wildcard re-exports are banned
+    because they defeat Vite's splitter and can transitively leak server-only
+    bindings.
+- `storage.functions.ts` SHOULD use **dynamic** `await import('./storage.server')`
+  **inside** each `createServerFn(...).handler(async () => { ... })` body
+  whenever the TanStack Start splitter supports it, to minimize the surface
+  area through which a server-only module could leak into the client bundle.
+  If the dynamic-import form is incompatible with `createServerFn`'s
+  transform, fall back to a top-level `import` of `./storage.server` and
+  rely on the splitter to stub it — but this is the second choice, not the
+  default.
 - `*.functions.ts` files: contain ONLY `createServerFn(...)` declarations and
-  their imports. No plain helpers, no constants, no re-exports. Splitter must
-  be able to stub the file in client bundles.
+  their imports. No plain helpers, no constants, no re-exports.
 - `*.server.ts` files: hard-blocked from client bundles by the
   TanStack/Vite import protector. The service-role client
   (`@/integrations/supabase/client.server`) is imported **only** here.
@@ -45,7 +60,8 @@ src/routes/api/public/cron/
   call `useServerFn(...)` on the exported server fn instead.
 - Cron route lives at `src/routes/api/public/cron/cleanup-temp-uploads.ts`
   per the `/api/public/*` external-caller convention. It does NOT use
-  `requireSupabaseAuth`. HMAC verification is the only gate.
+  `requireSupabaseAuth`. HMAC verification (and the `CRON_HMAC_SECRET`
+  presence check) is the only gate.
 
 ---
 
@@ -95,7 +111,12 @@ export const TempKeyInput = z.object({
 
 `.strict()` rejects unknown keys — defense against payload smuggling.
 
-### 2.3 `app-events.server.ts` — recordEvent helper
+### 2.3 `app-events.server.ts` — recordEvent helpers
+
+Two helpers. Use the **strict** variant whenever the success of the user-facing
+operation hands back a **bearer credential** (a signed Storage URL). Use the
+**best-effort** variant for non-bearer lifecycle events where audit failure
+must not roll back the user action.
 
 ```ts
 // SERVER-ONLY. Imports supabaseAdmin.
@@ -106,8 +127,6 @@ type EventType =
   | 'storage.delete'
   | 'storage.cleanup_temp';
 
-// Allow-listed metadata keys per event_type. Anything else is dropped
-// (defensive — prevents accidental URL/PII inclusion).
 const METADATA_ALLOWLIST: Record<EventType, ReadonlyArray<string>> = {
   'storage.upload_init':       ['bucket_id','object_key','expected_mime','expected_size_bytes'],
   'storage.signed_url_issued': ['bucket_id','object_key','ttl_seconds'],
@@ -116,14 +135,16 @@ const METADATA_ALLOWLIST: Record<EventType, ReadonlyArray<string>> = {
   'storage.cleanup_temp':      ['deleted_objects','expired_intents','validated_reaped'],
 };
 
-export async function recordEvent(args: {
+type RecordEventArgs = {
   event_type: EventType;
   workspace_id: string | null;
   actor_user_id: string | null;
   subject_type?: string | null;
   subject_id?: string | null;
   metadata?: Record<string, unknown>;
-}): Promise<void> {
+};
+
+function buildRow(args: RecordEventArgs) {
   const allowed = METADATA_ALLOWLIST[args.event_type];
   const filtered: Record<string, unknown> = {};
   for (const k of allowed) {
@@ -131,20 +152,59 @@ export async function recordEvent(args: {
   }
   // CRITICAL: never include `signed_url`, `url`, `token`, `authorization`,
   //           `ip`, `user_agent_raw`, or anything not on the allow-list.
-  await supabaseAdmin.from('app_events').insert({
+  return {
     event_type: args.event_type,
     workspace_id: args.workspace_id,
     actor_user_id: args.actor_user_id,
     subject_type: args.subject_type ?? null,
     subject_id: args.subject_id ?? null,
     metadata: filtered,
-  });
+  };
+}
+
+/**
+ * STRICT: throws on insert failure. Caller MUST treat the throw as a hard
+ * failure of the surrounding operation. Use ONLY for operations whose
+ * success returns a bearer credential (signed Storage URL).
+ *
+ * Failure contract for callers:
+ *   - do NOT return the bearer credential to the client
+ *   - perform any compensating cleanup (delete intent row / remove object)
+ *     BEFORE returning
+ *   - return a generic `500` envelope. Never leak the underlying error.
+ */
+export async function recordEventStrict(args: RecordEventArgs): Promise<void> {
+  const { error } = await supabaseAdmin.from('app_events').insert(buildRow(args));
+  if (error) throw new Error(`audit_insert_failed: ${args.event_type}`);
+}
+
+/**
+ * BEST-EFFORT: never throws. Use for non-bearer lifecycle events where the
+ * user-facing operation has already completed and rolling it back would do
+ * more harm than the missing audit row.
+ */
+export async function recordEventBestEffort(args: RecordEventArgs): Promise<void> {
+  try {
+    const { error } = await supabaseAdmin.from('app_events').insert(buildRow(args));
+    if (error) console.error('[audit] best-effort insert failed', args.event_type, error.message);
+  } catch (e) {
+    console.error('[audit] best-effort insert threw', args.event_type, e);
+  }
 }
 ```
 
-`recordEvent` never throws to the caller — failures are logged to the worker
-log and swallowed (audit best-effort; the user action already succeeded).
-This keeps audit failure from rolling back a successful storage operation.
+**Variant assignment (binding):**
+
+| event_type | helper | reason |
+|---|---|---|
+| `storage.upload_init`       | `recordEventStrict`     | response carries a signed **upload** URL (bearer) |
+| `storage.signed_url_issued` | `recordEventStrict`     | response carries a signed **read** URL (bearer) |
+| `storage.upload_validated`  | `recordEventBestEffort` | no credential returned |
+| `storage.delete`            | `recordEventBestEffort` | no credential returned |
+| `storage.cleanup_temp`      | `recordEventBestEffort` | server-internal, no credential |
+
+Audit failure for bearer-issuing operations MUST prevent the credential from
+leaving the server. See §3.1 and §3.2 for the compensating-action contract.
 
 ### 2.4 `rate-limit.server.ts`
 
@@ -197,7 +257,7 @@ DTOs. All errors thrown to the client are generic `{ code, message }` shapes
    `context.supabase` (RLS-scoped). False → `403 forbidden`.
 4. `consumeRateLimit(workspace_id, 'storage.upload_init')` → false → `429 rate_limited`.
 
-**Side effects:**
+**Side effects (strict order):**
 5. Mint key: `workspace/{workspace_id}/uploads/{userId}/{nanoid(21)}.{ext}`.
    `ext` derived from `mime` via a fixed map (no input echo).
 6. INSERT `storage_upload_intents` (supabaseAdmin) with:
@@ -210,9 +270,17 @@ DTOs. All errors thrown to the client are generic `{ code, message }` shapes
    - `status = 'initialized'`
    - `app_expires_at = now() + INTERVAL '900 seconds'`
 7. `supabaseAdmin.storage.from('temp-uploads').createSignedUploadUrl(temp_object_key)`.
-   Bucket arg is a compile-time literal.
-8. `recordEvent('storage.upload_init', { bucket_id, object_key, expected_mime, expected_size_bytes })`.
-   **URL not logged.**
+   Bucket arg is a compile-time literal. Hold the URL in a local; **do NOT
+   return it yet**.
+8. `recordEventStrict('storage.upload_init', { bucket_id, object_key, expected_mime, expected_size_bytes })`.
+   **URL not logged.** If this throws:
+   - DELETE the `storage_upload_intents` row just created (by `id`).
+   - Best-effort `supabaseAdmin.storage.from('temp-uploads').remove([key])`
+     (the object likely does not exist yet, but the signed upload URL is now
+     uncovenanted — defense in depth).
+   - Return a generic `500 { code: 'internal_error' }`. Do **not** return
+     `signed_upload_url`.
+9. Only after the strict audit row is committed, return the response DTO.
 
 **Output:**
 ```ts
@@ -225,14 +293,15 @@ DTOs. All errors thrown to the client are generic `{ code, message }` shapes
 ```
 
 **Failure matrix:**
-| Cause | HTTP | Event |
-|---|---|---|
-| zod fail | 400 | none |
-| not agent | 403 | none |
-| disallowed MIME / oversize | 400 (zod) | none |
-| rate-limited | 429 | none |
-| intent insert fail | 500 | none |
-| createSignedUploadUrl fail | 500; intent row deleted before return | none |
+| Cause | HTTP | Event | Compensating action |
+|---|---|---|---|
+| zod fail | 400 | none | — |
+| not agent | 403 | none | — |
+| disallowed MIME / oversize | 400 (zod) | none | — |
+| rate-limited | 429 | none | — |
+| intent insert fail | 500 | none | — |
+| createSignedUploadUrl fail | 500 | none | intent row deleted before return |
+| strict audit insert fail | 500 | none | intent row deleted; URL **never** returned |
 
 ---
 
@@ -260,13 +329,24 @@ DTOs. All errors thrown to the client are generic `{ code, message }` shapes
      - Platform admin shortcut **NOT** honored (T8/T32 metadata-only).
 5. `consumeRateLimit(parsed_ws, 'storage.signed_url.read')` → false → `429`.
 
-**Side effects:**
+**Side effects (strict order):**
 6. `supabaseAdmin.storage.from(bucket).createSignedUrl(object_key, ttl)`,
-   `ttl = clamp(input.ttl_seconds ?? 300, 1, 3600)`.
-7. `recordEvent('storage.signed_url_issued', { bucket_id, object_key, ttl_seconds })`.
-   **URL never logged.**
+   `ttl = clamp(input.ttl_seconds ?? 300, 1, 3600)`. Hold the URL in a local;
+   **do NOT return it yet**.
+7. `recordEventStrict('storage.signed_url_issued', { bucket_id, object_key, ttl_seconds })`.
+   **URL never logged.** If this throws, return a generic `500 { code: 'internal_error' }`
+   and do **not** return the signed read URL. (No compensating cleanup is
+   needed for a read URL — the credential simply never leaves the server.)
+8. Only after the strict audit row is committed, return the response DTO.
 
 **Output:** `{ url: string, expires_at: string }`.
+
+**Failure matrix:**
+| Cause | HTTP | Event | Notes |
+|---|---|---|---|
+| any auth/rate check | 4xx | none | per branches above |
+| createSignedUrl fail | 500 | none | URL never returned |
+| strict audit insert fail | 500 | none | URL **never** returned to client |
 
 ---
 
@@ -292,10 +372,15 @@ Two `createServerFn` exports invoking the same handler.
    - return `410 expired`.
 8. Verify caller still has role ≥ `agent` in `intent.workspace_id` → else `403`.
 
-**Validation (HEAD against Storage):**
-9. `supabaseAdmin.storage.from('temp-uploads').list(prefix)` or `.info()` to
-   read content-type + size of the uploaded object (whichever API is
-   available; `info()` preferred — single call).
+**Validation (object metadata read):**
+9. `supabaseAdmin.storage.from('temp-uploads').info(temp_object_key)` is the
+   **required** API for reading the uploaded object's `content_type` and
+   `size`. Bucket arg is a compile-time literal.
+   - `.list()` is **NOT** an acceptable fallback. If the installed
+     `@supabase/storage-js` version does not expose `.info()`, implementation
+     is **blocked** and must be reported back rather than silently downgraded.
+   - A missing object (404 from `.info()`) → intent → `status='failed'`,
+     `failure_reason='object_missing'`; return `409 invalid_object`.
 10. If `content_type !== intent.expected_mime` (exact) OR
     `size > intent.expected_size_bytes`:
     - `remove([key])`, intent → `status='failed'`, `failure_reason='mime_or_size_mismatch'`.
@@ -304,7 +389,7 @@ Two `createServerFn` exports invoking the same handler.
 
 **Success:**
 11. Intent → `status='validated'`, `validated_at = now()`.
-12. `recordEvent('storage.upload_validated', { bucket_id, object_key, size, mime })`.
+12. `recordEventBestEffort('storage.upload_validated', { bucket_id, object_key, size, mime })`.
 
 **Output:** `{ ok: true, size: number, mime: string }`. **No `sha256`.**
 
@@ -335,7 +420,7 @@ no second event.
 8. `supabaseAdmin.storage.from('temp-uploads').remove([temp_object_key])`.
 9. If intent was `initialized`, update → `status='expired'`,
    `failure_reason='deleted_by_user'`. Other statuses left as-is.
-10. `recordEvent('storage.delete', { bucket_id: 'temp-uploads', object_key })`.
+10. `recordEventBestEffort('storage.delete', { bucket_id: 'temp-uploads', object_key })`.
 
 **Output:** `{ ok: true }`.
 
@@ -348,12 +433,26 @@ function exists in Gate 2.
 
 **File:** `src/routes/api/public/cron/cleanup-temp-uploads.ts`.
 
-**Auth:** HMAC. Header `x-cron-signature: hex(hmacSha256(CRON_HMAC_SECRET, raw_body))`.
-Constant-time compare. Missing/invalid → `401`. No `requireSupabaseAuth`.
+**Auth (fail-closed gate, evaluated in order):**
 
-> NOTE: `CRON_HMAC_SECRET` needs to be added via `secrets--add_secret`
-> before any pg_cron schedule is wired up. **Not** in this gate — we are
-> only documenting the route here.
+1. Read `process.env.CRON_HMAC_SECRET` inside the handler.
+   - If missing or empty string → **return `503 { code: 'cron_not_configured' }`**.
+     Perform **no** cleanup work. **Do not** insert a `storage.cleanup_temp`
+     event. This guarantees the route fails closed until the secret is
+     provisioned in a follow-up gate.
+2. Read header `x-cron-signature` and the raw request body.
+   - Compute `expected = hex(hmacSha256(CRON_HMAC_SECRET, raw_body))`.
+   - Constant-time compare against the header.
+   - Missing or invalid → **`401 { code: 'invalid_signature' }`**. No cleanup
+     work, no event.
+3. Only after both gates pass does any cleanup logic run.
+
+No `requireSupabaseAuth`. The HMAC + secret-presence gate is the only auth.
+
+> NOTE: `CRON_HMAC_SECRET` will be added via `secrets--add_secret` and the
+> pg_cron schedule wired up in a tiny follow-up gate (Gate 2C). Until then
+> the route exists, fails closed with `503`, and is unit-tested in isolation
+> (with the verifier mocked / the secret stubbed via test env).
 
 **Body:** `{}`. The route does not read any user-supplied parameters.
 
@@ -380,7 +479,7 @@ Constant-time compare. Missing/invalid → `401`. No `requireSupabaseAuth`.
    now() - interval '24 hours'`. For each object with no matching intent
    row → `remove`. Increment `deleted_objects`. Bounded page size.
 
-5. `recordEvent('storage.cleanup_temp', { deleted_objects, expired_intents, validated_reaped })`
+5. `recordEventBestEffort('storage.cleanup_temp', { deleted_objects, expired_intents, validated_reaped })`
    with `workspace_id = null`, `actor_user_id = null` (platform-admin-visible).
 
 **Output (200):** `{ deleted_objects, expired_intents, validated_reaped }`.
@@ -496,23 +595,35 @@ supabase/tests/gate2/...                         (existing SQL tests)
 
 | # | Assertion |
 |---|---|
-| T2B-1 | `recordEvent` drops non-allow-listed keys (call with `{ signed_url: '...' }` → row has no such key) |
-| T2B-2 | `recordEvent` never inserts `event_type` outside the 5 allowed values (zod-level inside helper) |
+| T2B-1 | `recordEventStrict` / `recordEventBestEffort` drop non-allow-listed keys (call with `{ signed_url: '...' }` → row has no such key) |
+| T2B-2 | Helpers never insert `event_type` outside the 5 allowed values |
 | T2B-3 | Server fns return generic error envelopes; raw Storage 4xx messages never appear in client response |
 | T2B-4 | `storage.functions.ts` static analysis: greps for any import of `client.server` → must be zero |
 | T2B-5 | `storage.functions.ts` contains ONLY `createServerFn` exports (no plain helpers — splitter prerequisite) |
-| T2B-6 | Cron route returns 401 with no body work when HMAC missing/invalid (verified via direct fetch) |
+| T2B-6 | Cron route returns 401 with no cleanup work when HMAC header invalid (verified via direct fetch) |
 | T2B-7 | All `supabase.storage.from(...)` literals in handler bodies are `'temp-uploads'` (no dynamic bucket) |
+| T2B-8 | **uploadInit strict audit:** with `app_events` insert stubbed to fail, response is `500`, no `signed_upload_url` field is present, and the `storage_upload_intents` row created in the same call has been deleted before return |
+| T2B-9 | **signedReadUrl strict audit:** with `app_events` insert stubbed to fail, response is `500` and the response body contains no `url` field (credential never leaves the server) |
+| T2B-10 | **commitUpload uses `.info()`:** static analysis of `storage.server.ts` finds `supabaseAdmin.storage.from('temp-uploads').info(` and finds **no** `.list(` call on `temp-uploads` in the validation path |
+| T2B-11 | **commitUpload SDK availability check:** if `typeof supabaseAdmin.storage.from('temp-uploads').info !== 'function'`, the test fails loudly with `info_api_unavailable` (blocks silent downgrade to `.list()`) |
+| T2B-12 | **cleanupTempUploads fails closed:** with `CRON_HMAC_SECRET` unset/empty, route returns `503`, no DB or Storage mutations occur, and no `storage.cleanup_temp` row is inserted |
+| T2B-13 | **cleanupTempUploads invalid HMAC:** with secret set but bad signature header, route returns `401`, no cleanup work, no event |
+| T2B-14 | **storage.functions.ts re-export hygiene:** static analysis confirms no `export * from '...server'`, no `export * from` anywhere in the file, and no `export { ... } from './storage.server'` (or any `*.server.ts`) |
+| T2B-15 | **No service-role re-export path:** static analysis confirms `storage.functions.ts` does not directly or via re-export expose `supabaseAdmin` or any symbol from `@/integrations/supabase/client.server` |
 
 ---
 
 ## 8. Risks
 
-1. **Storage `.info()` / `.list()` availability for size+MIME read.** If the
-   installed `@supabase/storage-js` version doesn't expose object metadata
-   directly, we'll need to issue a HEAD via signed URL or use the REST
-   metadata endpoint. Mitigation: spike during implementation; pick whichever
-   primitive is supported. Either way bucket arg stays a literal.
+1. **Storage `.info()` availability for size+MIME read.** `.info()` is the
+   **required** API for `commitUpload`. If the installed `@supabase/storage-js`
+   version does not expose `.info()`, implementation is **blocked** and must
+   be reported back to Codex (see T2B-11). `.list()` is **not** an acceptable
+   fallback — silently downgrading would change the metadata semantics
+   (`.list()` returns directory listings, not authoritative object metadata).
+   Mitigation: spike the `.info()` call in a throwaway script during
+   implementation kickoff; if absent, raise the blocker before any code
+   lands. Either way the bucket arg stays a literal.
 
 2. **`attachSupabaseAuth` already wired?** The plan assumes `src/start.ts`
    already registers `attachSupabaseAuth` as `functionMiddleware` (Gate 1
@@ -521,22 +632,28 @@ supabase/tests/gate2/...                         (existing SQL tests)
    missing — surgical edit only.
 
 3. **Cron HMAC secret not yet present.** `CRON_HMAC_SECRET` must be added
-   before the route can be deployed-tested. Adding the secret requires user
-   approval. The route can be unit-tested in isolation without it (mock the
-   verifier), but end-to-end pg_cron wiring is out of Gate 2B scope (would
-   be done in a tiny Gate 2C: schedule + test).
+   before the route does any work. Until then the route fails closed with
+   `503` (see §3.5). Adding the secret + scheduling pg_cron is deferred to
+   a tiny follow-up (Gate 2C: secret + schedule + e2e test). The route is
+   unit-tested in isolation in Gate 2B (T2B-12 / T2B-13).
 
 4. **Service-role import graph.** TanStack's splitter is unforgiving —
    one misplaced re-export in `storage.functions.ts` makes the entire app
-   refuse to build. Mitigation: enforced by T2B-4/T2B-5 grep tests and by
-   keeping every handler body in `storage.server.ts`.
+   refuse to build, or worse, leaks the service-role client into the client
+   bundle. Mitigation: enforced by T2B-4 / T2B-5 / T2B-14 / T2B-15 static
+   analysis tests, and by keeping every handler body in `storage.server.ts`
+   (preferably behind a dynamic `await import('./storage.server')` inside
+   each handler when the splitter supports it).
 
-5. **Audit best-effort vs strict.** `recordEvent` swallows failures so the
-   user action isn't rolled back. Trade-off: a Storage write may succeed
-   without an `app_events` row. Acceptable for Gate 2 (audit is advisory,
-   not authoritative). If Codex wants strict audit, we'd wrap the storage
-   op and the event in the same DB tx — but the Storage call already crosses
-   a service boundary, so strict atomicity isn't actually achievable.
+5. **Audit strictness split (resolved).** Per Codex Gate 2B v2:
+   - Bearer-issuing operations (`uploadInit`, `signedReadUrl`) use
+     `recordEventStrict`. Audit failure → no bearer leaves the server;
+     compensating cleanup (intent delete) runs first; client sees `500`.
+   - Non-bearer lifecycle events (`upload_validated`, `delete`,
+     `cleanup_temp`) use `recordEventBestEffort`. Audit failure is logged
+     but does not roll back the underlying operation. Storage + DB
+     atomicity across a service boundary is not achievable, so this split
+     is the strongest enforceable contract.
 
 6. **`storage.upload_validated` size source of truth.** We trust Storage's
    reported `content_length`. A malicious uploader cannot exceed bucket cap
@@ -574,9 +691,9 @@ Please confirm or correct each before I write any code:
    the DB function and wrapper even though Gate 2B doesn't use it, so a
    later promotion path can adopt it without another migration? Default =
    yes (already in the migration).
-7. **Best-effort vs strict audit (risk #5).** Default = best-effort. If you
-   want strict, we'll need a follow-up because Storage + DB atomicity isn't
-   achievable across service boundaries.
+7. **Audit strictness (resolved in v2).** Per Codex Gate 2B v2: strict for
+   bearer-issuing ops (`uploadInit`, `signedReadUrl`); best-effort for
+   non-bearer lifecycle events. No further question — locked in.
 
 ---
 
