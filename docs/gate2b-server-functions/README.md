@@ -356,10 +356,15 @@ Two `createServerFn` exports invoking the same handler.
    - return `410 expired`.
 8. Verify caller still has role ≥ `agent` in `intent.workspace_id` → else `403`.
 
-**Validation (HEAD against Storage):**
-9. `supabaseAdmin.storage.from('temp-uploads').list(prefix)` or `.info()` to
-   read content-type + size of the uploaded object (whichever API is
-   available; `info()` preferred — single call).
+**Validation (object metadata read):**
+9. `supabaseAdmin.storage.from('temp-uploads').info(temp_object_key)` is the
+   **required** API for reading the uploaded object's `content_type` and
+   `size`. Bucket arg is a compile-time literal.
+   - `.list()` is **NOT** an acceptable fallback. If the installed
+     `@supabase/storage-js` version does not expose `.info()`, implementation
+     is **blocked** and must be reported back rather than silently downgraded.
+   - A missing object (404 from `.info()`) → intent → `status='failed'`,
+     `failure_reason='object_missing'`; return `409 invalid_object`.
 10. If `content_type !== intent.expected_mime` (exact) OR
     `size > intent.expected_size_bytes`:
     - `remove([key])`, intent → `status='failed'`, `failure_reason='mime_or_size_mismatch'`.
@@ -368,7 +373,7 @@ Two `createServerFn` exports invoking the same handler.
 
 **Success:**
 11. Intent → `status='validated'`, `validated_at = now()`.
-12. `recordEvent('storage.upload_validated', { bucket_id, object_key, size, mime })`.
+12. `recordEventBestEffort('storage.upload_validated', { bucket_id, object_key, size, mime })`.
 
 **Output:** `{ ok: true, size: number, mime: string }`. **No `sha256`.**
 
