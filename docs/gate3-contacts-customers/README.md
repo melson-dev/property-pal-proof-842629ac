@@ -339,7 +339,19 @@ Extend the existing `event_type` CHECK on `public.app_events` (Option A). Allow-
 | `customer.updated`        | `customer`   | `changed_fields`                                       | server fn | best-effort |
 | `customer.status_changed` | `customer`   | `from_status`, `to_status`                             | server fn | best-effort |
 | `customer.assigned`       | `customer`   | `from_assignee`, `to_assignee`                         | server fn | best-effort |
-| `customer.trashed`        | `customer`   | `reason`                                               | server fn | best-effort |
+| `customer.trashed`        | `customer`   | `reason` (`trash_reason` enum, §8.1)                   | server fn | best-effort |
+
+### 8.1 `trash_reason` enum
+
+```
+user_request
+duplicate
+mistake
+not_relevant
+other
+```
+
+`merge` intentionally excluded — merge/dedupe is not a Gate 3 feature.
 | `customer.restored`       | `customer`   | —                                                      | server fn | best-effort |
 
 Rules:
