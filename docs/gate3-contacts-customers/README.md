@@ -117,11 +117,11 @@ Uniqueness: no hard unique on email/phone (CRM duplicates are legitimate).
 | ~~`last_activity_at`~~   | —                      | —    | —                              | **deferred from Gate 3** (added in future activity gate) |
 | `created_at`             | timestamptz            | no   | `now()`                        | **immutable** |
 | `updated_at`             | timestamptz            | no   | `now()`                        | |
-| `created_by`             | uuid                   | yes  | —                              | **immutable** after insert |
-| `updated_by`             | uuid                   | yes  | —                              | |
-| `deleted_at`             | timestamptz            | yes  | —                              | |
-| `deleted_by`             | uuid                   | yes  | —                              | |
-| `purge_after`            | timestamptz            | yes  | —                              | trigger-set |
+| `created_by`             | uuid                   | no   | —                              | server fn must supply; **immutable** after insert; trigger rejects NULL |
+| `updated_by`             | uuid                   | no   | —                              | server fn must supply on every UPDATE; trigger rejects NULL |
+| `deleted_at`             | timestamptz            | yes  | —                              | service-context-only mutation |
+| `deleted_by`             | uuid                   | yes  | —                              | server fn must supply when toggling `deleted_at` non-NULL; cleared on restore |
+| `purge_after`            | timestamptz            | yes  | —                              | server fn sets at trash, clears on restore; service-context-only mutation |
 
 Constraints:
 - UNIQUE `(workspace_id, contact_id) WHERE deleted_at is null`
