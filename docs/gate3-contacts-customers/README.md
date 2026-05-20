@@ -73,11 +73,11 @@ A `customer` is a **workspace's relationship with a contact**, with lifecycle st
 | `search_normalized` | text         | yes  | —                              | trigger-populated; see §6 |
 | `created_at`        | timestamptz  | no   | `now()`                        | **immutable** |
 | `updated_at`        | timestamptz  | no   | `now()`                        | trigger-maintained |
-| `created_by`        | uuid         | yes  | —                              | server-fn sets to `auth.uid()`; **immutable** after insert |
-| `updated_by`        | uuid         | yes  | —                              | server-fn sets at update |
-| `deleted_at`        | timestamptz  | yes  | —                              | NULL = active; non-NULL = trashed |
-| `deleted_by`        | uuid         | yes  | —                              | trigger-set by `contact.trash` server fn |
-| `purge_after`       | timestamptz  | yes  | —                              | trigger-set; clients cannot set directly |
+| `created_by`        | uuid         | no   | —                              | server fn must supply on INSERT; **immutable** after insert; trigger rejects NULL |
+| `updated_by`        | uuid         | no   | —                              | server fn must supply on every UPDATE; trigger rejects NULL |
+| `deleted_at`        | timestamptz  | yes  | —                              | NULL = active; non-NULL = trashed; service-context-only mutation |
+| `deleted_by`        | uuid         | yes  | —                              | server fn must supply when toggling `deleted_at` non-NULL; cleared on restore |
+| `purge_after`       | timestamptz  | yes  | —                              | server fn sets at trash, clears on restore; service-context-only mutation |
 
 > `notes` is **deliberately absent** in Gate 3. Free-form notes will be modeled in the future Notes/Activities gate, where they get their own table, RLS, audit redaction rules, and PII handling.
 
