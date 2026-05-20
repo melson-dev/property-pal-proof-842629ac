@@ -130,13 +130,16 @@ Indexes:
 
 ```
 lead_new
-lead_contacted
-lead_qualified
-lead_unqualified
-customer_active
-customer_inactive
-archived
+contacted
+qualified
+proposal
+negotiation
+won
+lost
+inactive
 ```
+
+`archived` is intentionally **not** in the enum — it overlaps with soft-delete/trash semantics. Use trash (`deleted_at`) for archival in Gate 3.
 
 ### 2.4 `customer_source` enum
 
