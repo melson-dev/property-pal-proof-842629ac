@@ -1,0 +1,70 @@
+// SERVER-ONLY. Imports the service-role client.
+// Never include signed_upload_url, signed read url, token, or provider response body
+// in thrown errors, logs, events, or test snapshots.
+import { supabaseAdmin } from '@/integrations/supabase/client.server';
+
+export type EventType =
+  | 'storage.upload_init'
+  | 'storage.signed_url_issued'
+  | 'storage.upload_validated'
+  | 'storage.delete'
+  | 'storage.cleanup_temp';
+
+const METADATA_ALLOWLIST: Record<EventType, ReadonlyArray<string>> = {
+  'storage.upload_init': ['bucket_id', 'object_key', 'expected_mime', 'expected_size_bytes'],
+  'storage.signed_url_issued': ['bucket_id', 'object_key', 'ttl_seconds'],
+  'storage.upload_validated': ['bucket_id', 'object_key', 'size', 'mime'],
+  'storage.delete': ['bucket_id', 'object_key'],
+  'storage.cleanup_temp': ['deleted_objects', 'expired_intents', 'validated_reaped'],
+};
+
+export type RecordEventArgs = {
+  event_type: EventType;
+  workspace_id: string | null;
+  actor_user_id: string | null;
+  subject_type?: string | null;
+  subject_id?: string | null;
+  metadata?: Record<string, unknown>;
+};
+
+function buildRow(args: RecordEventArgs) {
+  const allowed = METADATA_ALLOWLIST[args.event_type];
+  const filtered: Record<string, unknown> = {};
+  if (args.metadata) {
+    for (const k of allowed) {
+      if (k in args.metadata) filtered[k] = args.metadata[k];
+    }
+  }
+  // CRITICAL: never include signed_url, url, token, authorization, ip,
+  // user_agent_raw, or anything not on the allow-list.
+  return {
+    event_type: args.event_type,
+    workspace_id: args.workspace_id,
+    actor_user_id: args.actor_user_id,
+    subject_type: args.subject_type ?? null,
+    subject_id: args.subject_id ?? null,
+    metadata: filtered,
+  };
+}
+
+/**
+ * STRICT: throws on insert failure. Use ONLY for bearer-issuing operations
+ * (signed upload/read URL responses). Caller MUST perform compensating
+ * cleanup and MUST NOT return the bearer credential when this throws.
+ */
+export async function recordEventStrict(args: RecordEventArgs): Promise<void> {
+  const { error } = await supabaseAdmin.from('app_events').insert(buildRow(args));
+  if (error) throw new Error(`audit_insert_failed:${args.event_type}`);
+}
+
+/**
+ * BEST-EFFORT: never throws. Use for non-bearer lifecycle events.
+ */
+export async function recordEventBestEffort(args: RecordEventArgs): Promise<void> {
+  try {
+    const { error } = await supabaseAdmin.from('app_events').insert(buildRow(args));
+    if (error) console.error('[audit] best-effort insert failed', args.event_type, error.message);
+  } catch (e) {
+    console.error('[audit] best-effort insert threw', args.event_type, (e as Error)?.message);
+  }
+}
