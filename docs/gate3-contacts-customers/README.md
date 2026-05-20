@@ -668,6 +668,10 @@ No open questions remain. Plan is ready for Codex final review before SQL.
 | Platform admin gains CRM mutation via server fn | server fn membership check rejects platform-admin-only callers; T69–T72 enforce |
 | `app_events` CHECK silently duplicated or drifted | named constraint drop/recreate with name-drift assertion; T73–T77 enforce |
 | `pipeline_stage`/`last_activity_at` re-introduced without consumer | deferred from Gate 3; absent in §2.2; future gate adds with explicit non-authorization marking |
+| Cross-workspace spoof via caller-supplied `workspace_id` under service-role | §7.3 loaded-row authorization rule; T79–T88 enforce on every non-create + `customer.create` |
+| Restore leaves stale `purge_after`/`deleted_by` on active row | active-row invariant trigger `*_active_row_invariant_aiud`; T93–T95 enforce |
+| `customer.restore` revives onto a now-trashed contact | server fn `FOR UPDATE` loads contact and raises `gate3.contact_is_trashed`; T91 enforces |
+| Concurrent 23505 leaks raw Postgres error | server fn maps SQLSTATE 23505 to typed `gate3.active_customer_already_exists`; T92 enforces |
 
 ---
 
