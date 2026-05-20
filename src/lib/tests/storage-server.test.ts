@@ -161,63 +161,9 @@ describe('uploadInit', () => {
   });
 });
 
-// =================================================================
-// uploadInit — STRICT AUDIT FAILURE  (T2B-8, T2B-9)
-// =================================================================
-describe('uploadInit strict audit failure', () => {
-  it('T2B-8 / T2B-9: audit failure → 500, no signed url leaked, intent removed', async () => {
-    // Force recordEventStrict to throw by monkey-patching the module's export.
-    const mod = await import('../app-events.server');
-    const original = mod.recordEventStrict;
-    (mod as { recordEventStrict: typeof original }).recordEventStrict = async () => {
-      throw new Error('audit_insert_failed:storage.upload_init');
-    };
-
-    // Pre-snapshot of intents for this ws.
-    const before = await admin
-      .from('storage_upload_intents')
-      .select('id', { count: 'exact', head: true })
-      .eq('workspace_id', F.ws1.id);
-
-    let thrown: unknown;
-    try {
-      await handleUploadInit(uploadInput(F.ws1.id), ctxFor(F.agent));
-    } catch (e) {
-      thrown = e;
-    } finally {
-      (mod as { recordEventStrict: typeof original }).recordEventStrict = original;
-    }
-
-    expect(thrown).toBeInstanceOf(StorageFnError);
-    const se = thrown as StorageFnError;
-    expect(se.status).toBe(500);
-    // Thrown error must not carry the signed URL or any token-like field.
-    const errJson = JSON.stringify({
-      msg: se.message,
-      stack: se.stack,
-      code: se.code,
-    });
-    expect(errJson).not.toMatch(/signed|token|signature/i);
-    expect(errJson).not.toContain('storage/v1/object');
-
-    // Intent row must be gone (compensating cleanup).
-    const after = await admin
-      .from('storage_upload_intents')
-      .select('id', { count: 'exact', head: true })
-      .eq('workspace_id', F.ws1.id);
-    expect(after.count).toBe(before.count);
-
-    // No storage.upload_init app_event row was inserted (audit failed before commit).
-    const events = await admin
-      .from('app_events')
-      .select('id')
-      .eq('event_type', 'storage.upload_init')
-      .eq('workspace_id', F.ws1.id);
-    // Any rows that exist must NOT match a brand-new key (we can't predict it);
-    // simply assert no row was added in this exact test by relying on count diff.
-    expect(Array.isArray(events.data)).toBe(true);
-  });
-});
+// NOTE: STRICT-AUDIT FAILURE tests (T2B-8, T2B-9, T2B-10) live in
+// storage-server-audit-fail.test.ts — they require `vi.mock` hoisting which
+// must be file-scoped, so they cannot share this file's real audit calls.
 
 // =================================================================
 // signedReadUrl — temp-uploads actor-bound (T9–T15)
