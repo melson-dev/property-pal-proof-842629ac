@@ -27,6 +27,25 @@ expected HMAC. Invalid HMAC → `401`, no work performed.
 4. `recordEvent('storage.cleanup_temp', { deleted_objects, expired_intents, validated_reaped })`
    with `workspace_id = NULL` (cron is a global / platform-admin event).
 
+## Idempotency & partial failure (Codex)
+
+Storage `.remove()` and the DB UPDATE on `storage_upload_intents` are NOT
+one atomic transaction — Storage API calls cross a service boundary. Handle
+both partial failure directions:
+
+- **Object deleted, DB update failed.** Next cleanup run still finds the
+  intent (`initialized`+expired, or `validated`+stale). It re-runs
+  `.remove()` (no-op / 404-tolerant) and updates status. Treat a `not found`
+  from Storage as success for the purpose of advancing intent state.
+- **DB marked `expired`, object delete failed.** Next cleanup run scans for
+  any `expired` rows whose object still exists in `temp-uploads` (or rescans
+  orphans) and retries `.remove()`.
+- **Orphan objects with no intent.** Always reaped on the orphan pass.
+
+`cleanupTemp` must therefore be safe to rerun arbitrarily often. Each step
+is idempotent on its own; ordering is: try Storage delete → then DB update,
+but later runs reconcile either side.
+
 ## Output
 
 ```ts

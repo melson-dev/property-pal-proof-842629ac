@@ -15,6 +15,13 @@ The Codex final clarifications add tests **T59–T63**.
 | T61 | `signedReadUrl` for `temp-uploads` called by platform admin | `403`; no URL; no event |
 | T62 | `cleanupTemp` reaps `storage_upload_intents` rows with `status='validated' AND validated_at < now() - interval '24h'` and their objects | older `validated` rows + objects gone, newer remain; `failure_reason='validated_unclaimed_ttl'` |
 | T63 | `storage_upload_intents.id` default uses `extensions.gen_random_uuid()` (not unqualified) | `pg_get_expr(adbin, adrelid)` for the `id` column matches `extensions.gen_random_uuid()` |
+| T64 | path parser fuzz: `workspace/{uuid}/uploads/` (trailing slash) | parser returns `NULL`; storage RLS denies; signedReadUrl `403` |
+| T65 | `signedReadUrl` for `temp-uploads` with an intent whose `workspace_id` differs from the workspace UUID encoded in `temp_object_key` | `403`; no URL; no event |
+| T66 | `commitUpload` with an intent whose `workspace_id` differs from the workspace encoded in `temp_object_key` | `403`; intent stays `initialized`; no `storage.upload_validated` event |
+| T67 | `deleteTempUpload` with an intent whose `workspace_id` differs from the workspace encoded in `temp_object_key` | `403`; object intact |
+| T68 | `pg_policies` inventory for `storage.objects` on Gate 2 buckets | exactly the SELECT policies defined in `0012`; NO INSERT/UPDATE/DELETE policies for `property-photos`, `generated-documents`, `temp-uploads`, `public-assets` |
+| T69 | anon role privileges on `public.app_events` | `information_schema.role_table_grants` returns ZERO rows for anon; `select * from public.app_events` as anon returns 0 rows / denied |
+| T70 | client DML on `storage.objects` is explicitly denied | as anon/authenticated, attempted `insert`/`update`/`delete` on `storage.objects` fails with permission denied |
 
 Plus reaffirmed:
 - T57 — post-apply bucket-config audit: only `public-assets` has

@@ -27,6 +27,7 @@ declare
 begin
   if name is null then return null; end if;
   if char_length(name) = 0 or char_length(name) > 1024 then return null; end if;
+  if right(name, 1) = '/' then return null; end if;
   if position('..' in name) > 0 then return null; end if;
   if position('//' in name) > 0 then return null; end if;
   if position(E'\\' in name) > 0 then return null; end if;
@@ -56,7 +57,7 @@ begin
   end;
 
   return ws_uuid;
-end
+end;
 $$;
 
 revoke all on function private._internal_storage_workspace_id(text) from public;

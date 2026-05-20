@@ -38,7 +38,7 @@ begin
   returning count into new_count;
 
   return new_count <= _limit;
-end
+end;
 $$;
 
 revoke all on function private._internal_rate_check(uuid, text, int, int) from public;
@@ -74,7 +74,7 @@ begin
   end if;
 
   return private._internal_rate_check(_ws, _key, _limit, _window_seconds);
-end
+end;
 $$;
 
 revoke all on function public.server_consume_rate_limit(uuid, text, int, int) from public;
