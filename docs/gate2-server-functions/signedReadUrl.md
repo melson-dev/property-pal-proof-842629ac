@@ -23,12 +23,17 @@ URL needed).
    `ttl_seconds` ∈ (0, 3600].
 2. Run `private._internal_storage_workspace_id(object_key)` — reject on null.
 3. **Authorization** (branches by bucket):
-   - **`temp-uploads` (actor-bound, Codex clarification):**
+   - **`temp-uploads` (actor-bound + intent/path consistency, Codex):**
      - Load `storage_upload_intents` row by `(temp_bucket_id='temp-uploads',
        temp_object_key=object_key)`.
      - Reject if no intent exists.
      - Reject if `intent.actor_user_id <> auth.uid()`. Same-workspace agents
        (A2) cannot read each other's temp uploads.
+     - **Reject unless ALL of the following hold** (prevents a bad/manual
+       intent row from authorizing a key under another workspace):
+       - `private._internal_storage_workspace_id(object_key) = intent.workspace_id`
+       - `intent.temp_bucket_id = 'temp-uploads'`
+       - `intent.target_kind = 'workspace_temp_upload'`
      - Platform admin shortcut is **NOT** honored for `temp-uploads`.
    - **`property-photos` / `generated-documents` (workspace-member):**
      - Reject unless `current_user_is_workspace_member(parsed_workspace_id)`.

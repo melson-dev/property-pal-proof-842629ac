@@ -20,7 +20,11 @@ contract continuity.
 
 1. Load `storage_upload_intents` row by `temp_object_key`. Reject if missing.
 2. Reject if `status <> 'initialized'`.
-3. Reject if `app_expires_at < now()`. Transition intent to `expired` with
+3. **Intent/path consistency (Codex):** reject unless ALL hold —
+   - `private._internal_storage_workspace_id(temp_object_key) = intent.workspace_id`
+   - `intent.temp_bucket_id = 'temp-uploads'`
+   - `intent.target_kind = 'workspace_temp_upload'`
+4. Reject if `app_expires_at < now()`. Transition intent to `expired` with
    `failure_reason='app_expired'`. Schedule object removal (cleanupTemp will
    reap; or remove inline).
 4. Reject if `intent.actor_user_id <> auth.uid()` (cross-actor block; T52,

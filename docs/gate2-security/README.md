@@ -29,11 +29,18 @@ file is a release blocker.
   `app_expires_at` of 900s on `storage_upload_intents`. Provider bearer
   validity (~2h) is documented and accepted; impact is bounded by
   `temp-uploads`-only scope.
-- **`signedReadUrl` for `temp-uploads` is actor-bound** (Codex):
+- **`signedReadUrl` for `temp-uploads` is actor-bound + intent/path
+  consistent** (Codex):
   - requires a matching `storage_upload_intents` row,
   - `actor_user_id` must equal `auth.uid()`,
+  - `parsed_workspace_id(object_key) = intent.workspace_id`,
+  - `intent.temp_bucket_id = 'temp-uploads'` and
+    `intent.target_kind = 'workspace_temp_upload'`,
   - same-workspace agents cannot read each other's temp uploads,
   - platform admin cannot get signed read URLs for `temp-uploads` by default.
+- The same intent/path consistency check is enforced by `commitUpload` and
+  `deleteTempUpload`. A manually-inserted intent pointing at another
+  workspace's key cannot grant access, validate, or delete.
 - For `property-photos` and `generated-documents`, `signedReadUrl` remains
   workspace-member based. No final writes exist in Gate 2, so practically
   no objects live there yet.

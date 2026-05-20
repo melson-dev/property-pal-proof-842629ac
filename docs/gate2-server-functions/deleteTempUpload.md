@@ -20,8 +20,10 @@ This function only operates on the `temp-uploads` bucket.
    like `property-photos`, `generated-documents`, or `public-assets` paths
    are rejected outright.
 2. Load `storage_upload_intents` row by `temp_object_key`. Reject if missing.
-3. Defensive recheck: `intent.temp_bucket_id` must equal the literal
-   `'temp-uploads'`.
+3. **Intent/path consistency (Codex):** reject unless ALL hold —
+   - `intent.temp_bucket_id = 'temp-uploads'` (defensive recheck)
+   - `intent.target_kind = 'workspace_temp_upload'`
+   - `private._internal_storage_workspace_id(temp_object_key) = intent.workspace_id`
 4. **Actor-bound (Codex clarification):** Reject if
    `intent.actor_user_id <> auth.uid()`. Same-workspace agents cannot delete
    each other's temp uploads. Platform admin cannot delete by default.
