@@ -576,6 +576,13 @@ No open questions remain. Plan is ready for Codex final review before SQL.
 | Trash of referenced contact orphans customers | T23 — trash blocked when active customer exists |
 | Immutable identity columns mutated | immutability triggers + T27–T31 |
 | Notes added back accidentally | T44 schema assertion (no `notes` column) |
+| `auth.uid() is null` mistaken for service-context | replaced by `private._internal_is_service_context()`; T50–T53 enforce |
+| Trigger silently sets actor from session | triggers never derive actor; T55–T58 enforce non-NULL; T59–T63 enforce caller identity |
+| Contact-trash / customer-create race orphans data | `SELECT ... FOR UPDATE` on referenced contact in `customers_validate_contact_workspace_biud`; aligned lock order in contact-trash trigger; T64–T66 enforce |
+| Generic 23505 on restore confuses callers | `customers_validate_restore_uniqueness_bu` raises typed `gate3.active_customer_already_exists`; T67–T68 enforce |
+| Platform admin gains CRM mutation via server fn | server fn membership check rejects platform-admin-only callers; T69–T72 enforce |
+| `app_events` CHECK silently duplicated or drifted | named constraint drop/recreate with name-drift assertion; T73–T77 enforce |
+| `pipeline_stage`/`last_activity_at` re-introduced without consumer | deferred from Gate 3; absent in §2.2; future gate adds with explicit non-authorization marking |
 
 ---
 
