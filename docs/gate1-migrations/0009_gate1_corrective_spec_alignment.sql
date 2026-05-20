@@ -304,7 +304,7 @@ declare
   v_slug         text;
   v_ws_id        uuid;
   v_attempts     int := 0;
-  v_max_attempts int := 5;
+  v_max_attempts int := 8;
   v_display_name text;
   v_ws_name      text;
   v_constraint   text;
@@ -366,7 +366,6 @@ $$;
 -- Trigger binding is unchanged (still wired to auth.users via 0006); the
 -- CREATE OR REPLACE above swaps the body in place.
 
-commit;
 
 -- =============================================================================
 -- END 0009_gate1_corrective_spec_alignment.sql
