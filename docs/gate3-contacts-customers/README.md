@@ -1,16 +1,23 @@
-# Gate 3 — Contacts & Customers Foundation (REVIEW-ONLY, v2 patch)
+# Gate 3 — Contacts & Customers Foundation (REVIEW-ONLY, v3 patch)
 
-Status: **review-only, v2**. No SQL applied. No UI. No properties. No billing/AI/PDF/admin. Gate 4 not started.
+Status: **review-only, v3**. No SQL applied. No UI. No properties. No billing/AI/PDF/admin. Gate 4 not started.
 
-v2 patch summary (applied per Codex review):
+v3 delta vs v2 (per user answers to §10):
+- `customer_status` enum finalized: `lead_new`, `contacted`, `qualified`, `proposal`, `negotiation`, `won`, `lost`, `inactive`. `archived` removed (overlaps soft-delete).
+- Phone normalization moved entirely into server functions (TR-aware rules). DB only enforces safe length/format. `primary_phone_raw` always preserved; `primary_phone_e164` may be null when normalization is uncertain.
+- `primary_email` typed as `extensions.citext` (preferred). Documented fallback: switch to `text` with normalized columns before SQL is applied if `extensions.citext` cannot be referenced — never silently swapped during apply.
+- `purge_after = now() + interval '30 days'` for all trash server functions. Purge job itself is deferred.
+- Trash reason enum finalized: `user_request`, `duplicate`, `mistake`, `not_relevant`, `other`. (`merge` removed — merge is not a Gate 3 feature.)
+
+v2 baseline (unchanged):
 - All CRM mutations are **server-function mediated**. No client INSERT/UPDATE/DELETE grants on `contacts`/`customers`. Reads stay on RLS SELECT.
-- `contacts.notes` is **removed** from Gate 3. Notes/activities will land in a later dedicated gate with its own PII/logging/redaction rules.
-- `display_name` is **DB-computed via trigger** on INSERT/UPDATE and cannot be set by the app/server.
+- `contacts.notes` is **removed** from Gate 3. Notes/activities land in a later dedicated gate.
+- `display_name` is **DB-computed via trigger**; caller value always overwritten.
 - Identity and tenancy fields (`id`, `workspace_id`, `created_at`, `created_by`, plus `contact_id` on customers) are **immutable via trigger**.
-- Trashing a contact is **blocked if any active customer references it**. No auto-cascade. User must trash the customer first.
-- Trash/restore is **server-function mediated** (`*.trash`, `*.restore`). Triggers set `deleted_by` and `purge_after`. Clients cannot set `purge_after`. Agents cannot trash/restore.
-- Extensions: explicit `create extension if not exists citext / pg_trgm with schema extensions;` (Gate 3-leading sub-migration if not already present). UUIDs use `extensions.gen_random_uuid()`.
-- `customers.owner_user_id` renamed to `customers.account_owner_user_id` (avoids collision with workspace owner / future property owner).
+- Trashing a contact is **blocked if any active customer references it**. No auto-cascade.
+- Trash/restore is **server-function mediated**. Clients cannot set `deleted_at` or `purge_after`. Agents cannot trash/restore.
+- Extensions: explicit `create extension if not exists citext / pg_trgm with schema extensions;`. UUIDs use `extensions.gen_random_uuid()`.
+- `customers.owner_user_id` renamed to `customers.account_owner_user_id`.
 - Platform admin invariant preserved: **no** `OR current_user_is_platform_admin()` in CRM RLS.
 
 ---
@@ -123,13 +130,16 @@ Indexes:
 
 ```
 lead_new
-lead_contacted
-lead_qualified
-lead_unqualified
-customer_active
-customer_inactive
-archived
+contacted
+qualified
+proposal
+negotiation
+won
+lost
+inactive
 ```
+
+`archived` is intentionally **not** in the enum — it overlaps with soft-delete/trash semantics. Use trash (`deleted_at`) for archival in Gate 3.
 
 ### 2.4 `customer_source` enum
 
@@ -233,7 +243,7 @@ On `customers`:
 
 - `deleted_at`, `deleted_by`, `purge_after` on both tables; semantics in §4.3.
 - **All trash/restore goes through server functions** (`contact.trash`, `contact.restore`, `customer.trash`, `customer.restore`). The triggers in §4.3 make direct authenticated UPDATEs impossible (no UPDATE policy + state guard).
-- Server functions enforce role ≥ admin, set `deleted_by = auth.uid()`, set `purge_after = now() + interval '<TBD>'`, and call `recordEventBestEffort`.
+- Server functions enforce role ≥ admin, set `deleted_at = now()`, `deleted_by = auth.uid()`, `purge_after = now() + interval '30 days'`, and call `recordEventBestEffort`.
 - **Trashing a contact is blocked if any active customer references it.** Trigger raises; server fn surfaces a typed error to the client. No auto-cascade.
 - No hard delete in Gate 3. Future workflow is referenced in `docs/gate1-future-deletion-workflow.md`.
 
@@ -253,11 +263,11 @@ Folding: `İ/I/ı → i`, `Ş/ş → s`, `Ğ/ğ → g`, `Ü/ü → u`, `Ö/ö �
 
 ### 6.3 Phone
 
-Always stored E.164; server normalizes input.
+Normalization is **server-side only** (see §7.1). DB enforces only the E.164 format CHECK and length. `primary_phone_raw` is always preserved exactly as entered; `primary_phone_e164` may be NULL when the server cannot produce a confident E.164. Search uses both: `primary_phone_e164` for exact match and the digit-folded copy in `search_normalized` for fuzzy match.
 
 ### 6.4 Email
 
-`citext` (case-insensitive equality); also folded into `search_normalized`.
+`extensions.citext` (case-insensitive equality); also folded into `search_normalized`. Fallback: if `extensions.citext` cannot be referenced in this Supabase setup, switch to `text` plus a server/trigger-normalized lowercase column **before SQL is applied** — never silently swapped during apply.
 
 ---
 
@@ -283,6 +293,36 @@ Common contract:
 - For `*.update` server fns, server explicitly excludes immutable columns from the update payload — defense in depth on top of the trigger.
 - Emit one `app_events` row via `recordEventBestEffort` with allow-listed metadata (§8). Metadata never contains names, emails, phones, addresses, notes.
 
+### 7.1 Phone normalizer (server-side, TR-aware)
+
+Applied inside `contact.create` / `contact.update` before DB write. Pure TypeScript, no external library in Gate 3.
+
+1. Capture `primary_phone_raw` = input exactly as entered (trimmed only).
+2. Build `cleaned` = strip spaces, hyphens, parentheses, dots.
+3. Map to E.164 candidate:
+   - starts with `+90` → keep `+90` + digits.
+   - starts with `0090` → replace leading `0090` with `+90`.
+   - starts with `05` and total digits = 11 (TR mobile/local pattern) → `+90` + digits after the leading `0`.
+   - starts with `5` and digits = 10 (TR mobile without leading `0`) → `+90` + digits.
+   - already starts with `+` and matches `^\+[1-9]\d{6,14}$` → keep as-is.
+   - otherwise → `primary_phone_e164 = null`.
+4. If candidate matches `^\+[1-9]\d{6,14}$`, store in `primary_phone_e164`; else null.
+5. Always store `primary_phone_raw` regardless of normalization outcome.
+
+DB enforces only the E.164 regex CHECK on `primary_phone_e164` and a reasonable max length on `primary_phone_raw` (≤ 64). No DB-side phone intelligence.
+
+### 7.2 Trash defaults (server-side)
+
+`contact.trash` / `customer.trash` server functions set:
+
+```
+deleted_at   = now()
+deleted_by   = auth.uid()
+purge_after  = now() + interval '30 days'
+```
+
+Gate 3 does **not** implement the purge job. Hard-delete sweeping `purge_after <= now()` rows is a later hardening/cleanup workflow (referenced in `docs/gate1-future-deletion-workflow.md`).
+
 ---
 
 ## 8. `app_events` integration
@@ -293,13 +333,25 @@ Extend the existing `event_type` CHECK on `public.app_events` (Option A). Allow-
 |---------------------------|--------------|--------------------------------------------------------|-----------|-------------|
 | `contact.created`         | `contact`    | `kind`                                                 | server fn | best-effort |
 | `contact.updated`         | `contact`    | `changed_fields` (column names only)                   | server fn | best-effort |
-| `contact.trashed`         | `contact`    | `reason` (enum)                                        | server fn | best-effort |
+| `contact.trashed`         | `contact`    | `reason` (`trash_reason` enum, §8.1)                   | server fn | best-effort |
 | `contact.restored`        | `contact`    | —                                                      | server fn | best-effort |
 | `customer.created`        | `customer`   | `status`, `source`, `contact_id`                       | server fn | best-effort |
 | `customer.updated`        | `customer`   | `changed_fields`                                       | server fn | best-effort |
 | `customer.status_changed` | `customer`   | `from_status`, `to_status`                             | server fn | best-effort |
 | `customer.assigned`       | `customer`   | `from_assignee`, `to_assignee`                         | server fn | best-effort |
-| `customer.trashed`        | `customer`   | `reason`                                               | server fn | best-effort |
+| `customer.trashed`        | `customer`   | `reason` (`trash_reason` enum, §8.1)                   | server fn | best-effort |
+
+### 8.1 `trash_reason` enum
+
+```
+user_request
+duplicate
+mistake
+not_relevant
+other
+```
+
+`merge` intentionally excluded — merge/dedupe is not a Gate 3 feature.
 | `customer.restored`       | `customer`   | —                                                      | server fn | best-effort |
 
 Rules:
@@ -389,24 +441,25 @@ Vitest harness (`src/lib/tests/`), dev only.
 
 ---
 
-## 10. Open questions (must answer before SQL)
+## 10. Open questions — all resolved (v3)
 
-Resolved by Codex review:
-- ~~Q1 extensions:~~ Gate 3 will explicitly `create extension if not exists citext / pg_trgm with schema extensions;` in a leading sub-migration. UUIDs use `extensions.gen_random_uuid()`.
-- ~~Q2 contacts vs companies:~~ keep single table with `kind`.
-- ~~Q4 helper redundancy:~~ skip `_internal_user_is_active_workspace_member`; reuse existing helper.
-- ~~Q6 app_events allow-list:~~ extend CHECK (Option A).
-- ~~Q7 owner_user_id:~~ keep, rename to `account_owner_user_id`.
-- ~~Q8 trash cascade:~~ no auto-cascade; trashing contact with active customer is **blocked**.
-- ~~Q9 consent flags:~~ deferred.
-- ~~Q10 platform admin:~~ zero CRM RLS visibility; future audited server fn only.
+| # | Question | Resolution |
+|---|----------|------------|
+| Q1 | `pg_trgm` / `citext` extensions | Explicit `create extension if not exists ... with schema extensions;` in leading sub-migration. |
+| Q2 | contacts vs separate companies table | Single table with `kind` discriminator. |
+| Q3 | `customer_status` enum | `lead_new`, `contacted`, `qualified`, `proposal`, `negotiation`, `won`, `lost`, `inactive`. No `archived`. |
+| Q4 | helper redundancy | Skip `_internal_user_is_active_workspace_member`; reuse existing helper. |
+| Q5 | phone normalizer | Server-side TR-aware, no library (§7.1). DB enforces only safe format. |
+| Q6 | `app_events` allow-list mechanism | Option A — extend CHECK. |
+| Q7 | `owner_user_id` | Keep; renamed to `account_owner_user_id`. |
+| Q8 | trash cascade | No auto-cascade; trash blocked when active customer references contact. |
+| Q9 | consent / DNC flags | Deferred. |
+| Q10 | platform-admin CRM access | Zero RLS visibility; future audited server fn only. |
+| Q11 | `citext` reference | Use `extensions.citext`. Fallback: `text` + normalized columns, decided **before** SQL apply if `extensions.citext` cannot be referenced — never silently swapped. |
+| Q12 | `purge_after` interval | `now() + interval '30 days'`. Purge job deferred. |
+| Q13 | trash reason enum | `user_request`, `duplicate`, `mistake`, `not_relevant`, `other`. No `merge`. |
 
-Still open:
-1. **Q3 `customer_status` enum values.** Confirm the §2.3 list, or trim/extend.
-2. **Q5 Phone normalizer.** (a) `libphonenumber-js` (~140 KB) vs (b) hand-rolled TR-only. Default = (b) for now.
-3. **`citext` type reference.** Confirm whether to reference `extensions.citext` directly in column DDL, or wrap in a `public` domain. Default: reference `extensions.citext` and set `search_path` accordingly in migrations.
-4. **`purge_after` interval default.** What grace period for both tables? (e.g. `interval '30 days'`.) Needed before `*.trash` server fn is implemented.
-5. **`contact.trash` reason enum values.** Proposed: `user_request`, `merge`, `duplicate`, `other`. Confirm.
+No open questions remain. Plan is ready for Codex final review before SQL.
 
 ---
 
@@ -442,12 +495,53 @@ Still open:
 
 ---
 
-**Next step:** answer the remaining open questions in §10. After approval, Gate 3 will be split into:
-- 3A — extensions + enums + tables + indexes
-- 3B — triggers (display_name, immutability, audit, integrity, trash-state-guard, search)
+**Next step:** Codex final review of v3. After sign-off, Gate 3 will be split into:
+- 3A — extensions (`citext`, `pg_trgm` in `extensions`) + enums (`contact_kind`, `customer_status`, `customer_source`, `trash_reason`) + tables + indexes
+- 3B — triggers (display_name, immutability, audit, integrity, trash-state-guard, trash-block-with-active-customer, search)
 - 3C — RLS policies + read-only grants
-- 3D — `app_events` CHECK extension + server functions (`contact.*`, `customer.*`)
+- 3D — `app_events` CHECK extension + server functions (`contact.create/update/trash/restore`, `customer.create/update/changeStatus/assign/trash/restore`)
 - 3E — runtime test suite G3-T1..T49
+
+---
+
+## Gate 3 v3 final summary
+
+### Final tables
+- `public.contacts`
+- `public.customers`
+
+(No `contact_tags`, no `notes` table, no activities/properties/deals.)
+
+### Final enums
+- `contact_kind`: `person`, `company`
+- `customer_status`: `lead_new`, `contacted`, `qualified`, `proposal`, `negotiation`, `won`, `lost`, `inactive`
+- `customer_source`: `unknown`, `manual`, `website_form`, `referral`, `phone_inbound`, `walk_in`, `import`, `marketplace`, `social_media`, `partner`
+- `trash_reason`: `user_request`, `duplicate`, `mistake`, `not_relevant`, `other`
+
+### Final server functions (Gate 3 surface)
+- `contact.create`, `contact.update`, `contact.trash`, `contact.restore`
+- `customer.create`, `customer.update`, `customer.changeStatus`, `customer.assign`, `customer.trash`, `customer.restore`
+
+### Final RLS posture
+- SELECT-only for `authenticated` on both tables (active rows for members; trash for ≥ admin).
+- **No** INSERT/UPDATE/DELETE policies. **No** write grants to `authenticated`/`anon`.
+- **No** `current_user_is_platform_admin()` in any CRM policy.
+- Triggers enforce immutability, trash-state-guard (service-role-only `deleted_at`/`purge_after`), trash-block-with-active-customer, integrity, display_name compute, search refresh.
+
+### Final `app_events` additions
+`contact.created`, `contact.updated`, `contact.trashed`, `contact.restored`, `customer.created`, `customer.updated`, `customer.status_changed`, `customer.assigned`, `customer.trashed`, `customer.restored` — all best-effort, allow-listed metadata, no PII.
+
+### Final test list
+G3-T1..T49 (§9). Covers RLS read, direct-write denial (T8–T14), audit emission (T15–T20), trash/restore behavior incl. block-with-active-customer (T21–T26), immutability (T27–T31), display_name compute (T32–T34), cross-workspace/assignment integrity (T35–T37), Turkish search (T38–T43), schema/posture invariants incl. `notes` absent and platform-admin grep (T44–T49).
+
+### Remaining risks (post-v3)
+- `extensions.citext` reference fails on this Supabase setup → mitigated by the documented fallback path: switch to `text` + normalized columns **before** SQL apply.
+- Server phone normalizer produces a false-negative E.164 → mitigated by always preserving `primary_phone_raw` and including digit-folded copy in search.
+- 30-day `purge_after` with no purge job → trashed rows accumulate; acceptable until the hardening gate ships the purge sweeper.
+- `customer_status` enum churn → additive-only ALTER TYPE in future gates.
+
+### Readiness
+**Ready for Codex final review before SQL.** No open questions. No deferred decisions blocking 3A.
 
 ---
 
