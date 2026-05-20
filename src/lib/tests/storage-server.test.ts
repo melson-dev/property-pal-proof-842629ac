@@ -46,11 +46,11 @@ function uploadInput(workspace_id: string, mime = 'image/png', size = 1024) {
 }
 
 async function putBlob(uploadUrl: string, bytes: Uint8Array, contentType: string) {
-  // Supabase signed-upload-url accepts PUT with the body.
+  const blob = new Blob([bytes as BlobPart], { type: contentType });
   const res = await fetch(uploadUrl, {
     method: 'PUT',
     headers: { 'Content-Type': contentType, 'x-upsert': 'true' },
-    body: bytes,
+    body: blob,
   });
   if (!res.ok) {
     const t = await res.text();
