@@ -175,7 +175,7 @@ public.server_gate3_customer_update(
 ) returns jsonb
 ```
 
-**Locks:** `FOR UPDATE` on customer.
+**Locks:** `FOR UPDATE` on the customer row **only**. Contact-workspace validation does NOT run on this path — its trigger is bound BI / BU-restore only (see `0025`), and `contact_id` / `workspace_id` are immutable, so no contact lock is taken.
 
 **Authorization:** `≥ agent` against derived `workspace_id`.
 
