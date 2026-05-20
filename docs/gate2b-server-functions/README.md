@@ -595,13 +595,21 @@ supabase/tests/gate2/...                         (existing SQL tests)
 
 | # | Assertion |
 |---|---|
-| T2B-1 | `recordEvent` drops non-allow-listed keys (call with `{ signed_url: '...' }` → row has no such key) |
-| T2B-2 | `recordEvent` never inserts `event_type` outside the 5 allowed values (zod-level inside helper) |
+| T2B-1 | `recordEventStrict` / `recordEventBestEffort` drop non-allow-listed keys (call with `{ signed_url: '...' }` → row has no such key) |
+| T2B-2 | Helpers never insert `event_type` outside the 5 allowed values |
 | T2B-3 | Server fns return generic error envelopes; raw Storage 4xx messages never appear in client response |
 | T2B-4 | `storage.functions.ts` static analysis: greps for any import of `client.server` → must be zero |
 | T2B-5 | `storage.functions.ts` contains ONLY `createServerFn` exports (no plain helpers — splitter prerequisite) |
-| T2B-6 | Cron route returns 401 with no body work when HMAC missing/invalid (verified via direct fetch) |
+| T2B-6 | Cron route returns 401 with no cleanup work when HMAC header invalid (verified via direct fetch) |
 | T2B-7 | All `supabase.storage.from(...)` literals in handler bodies are `'temp-uploads'` (no dynamic bucket) |
+| T2B-8 | **uploadInit strict audit:** with `app_events` insert stubbed to fail, response is `500`, no `signed_upload_url` field is present, and the `storage_upload_intents` row created in the same call has been deleted before return |
+| T2B-9 | **signedReadUrl strict audit:** with `app_events` insert stubbed to fail, response is `500` and the response body contains no `url` field (credential never leaves the server) |
+| T2B-10 | **commitUpload uses `.info()`:** static analysis of `storage.server.ts` finds `supabaseAdmin.storage.from('temp-uploads').info(` and finds **no** `.list(` call on `temp-uploads` in the validation path |
+| T2B-11 | **commitUpload SDK availability check:** if `typeof supabaseAdmin.storage.from('temp-uploads').info !== 'function'`, the test fails loudly with `info_api_unavailable` (blocks silent downgrade to `.list()`) |
+| T2B-12 | **cleanupTempUploads fails closed:** with `CRON_HMAC_SECRET` unset/empty, route returns `503`, no DB or Storage mutations occur, and no `storage.cleanup_temp` row is inserted |
+| T2B-13 | **cleanupTempUploads invalid HMAC:** with secret set but bad signature header, route returns `401`, no cleanup work, no event |
+| T2B-14 | **storage.functions.ts re-export hygiene:** static analysis confirms no `export * from '...server'`, no `export * from` anywhere in the file, and no `export { ... } from './storage.server'` (or any `*.server.ts`) |
+| T2B-15 | **No service-role re-export path:** static analysis confirms `storage.functions.ts` does not directly or via re-export expose `supabaseAdmin` or any symbol from `@/integrations/supabase/client.server` |
 
 ---
 
