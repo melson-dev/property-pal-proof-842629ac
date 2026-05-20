@@ -388,9 +388,48 @@ purge_after  = null
 updated_by   = caller_user_id
 ```
 
-Triggers reject the mutation if `private._internal_is_service_context()` is false or if required actor fields are NULL. Gate 3 does **not** implement the purge job — sweeping `purge_after <= now()` is deferred to a later hardening gate (see `docs/gate1-future-deletion-workflow.md`).
+Triggers reject the mutation if `private._internal_is_service_context()` is false or if required actor fields are NULL. The active-row invariant trigger additionally enforces that restore actually clears `deleted_at`/`deleted_by`/`purge_after` and that trash sets all three. Gate 3 does **not** implement the purge job — sweeping `purge_after <= now()` is deferred to a later hardening gate (see `docs/gate1-future-deletion-workflow.md`).
+
+### 7.3 Per-function authorization spec (v5)
+
+Canonical pseudocode for the loaded-row authorization rule. Every server function below opens a single `supabaseAdmin` transaction.
+
+**`contact.create({ workspace_id, ...fields })`**
+1. Assert caller has role ≥ `agent` in `workspace_id` (caller-supplied is OK here — it is the row's tenancy).
+2. INSERT with `created_by = caller_user_id`, `updated_by = caller_user_id`.
+
+**`contact.update({ contact_id, ...patch })`** / **`contact.trash({ contact_id, reason })`** / **`contact.restore({ contact_id })`**
+1. `SELECT id, workspace_id, deleted_at FROM public.contacts WHERE id = :contact_id FOR UPDATE` → if null, return `gate3.row_not_found`.
+2. `derived_workspace_id := row.workspace_id`. If input contains `workspace_id` and ≠ derived, return `gate3.workspace_id_mismatch`. **Authorization uses `derived_workspace_id` only.**
+3. Role check: `update` → ≥ `agent`; `trash`/`restore` → ≥ `admin` in `derived_workspace_id`. Reject otherwise.
+4. UPDATE with explicit actor fields per §7 / §7.2. Exclude immutable columns from payload.
+
+**`customer.create({ contact_id, ...fields })`** (caller `workspace_id` is rejected or must match)
+1. `SELECT id, workspace_id, deleted_at FROM public.contacts WHERE id = :contact_id FOR UPDATE`.
+2. If null → `gate3.contact_not_found`. If `deleted_at IS NOT NULL` → `gate3.contact_is_trashed`.
+3. `derived_workspace_id := contact.workspace_id`. If input contains `workspace_id` and ≠ derived → `gate3.workspace_id_mismatch`.
+4. Role check ≥ `agent` in `derived_workspace_id`.
+5. INSERT customer with `workspace_id = derived_workspace_id`, `contact_id`, actor fields.
+
+**`customer.update({ customer_id, ...patch })`** / **`customer.changeStatus({ customer_id, to_status })`** / **`customer.assign({ customer_id, assigned_to })`** / **`customer.trash({ customer_id, reason })`**
+1. `SELECT id, workspace_id, contact_id, deleted_at FROM public.customers WHERE id = :customer_id FOR UPDATE` → null → `gate3.row_not_found`.
+2. `derived_workspace_id := row.workspace_id`. Input `workspace_id` rejected or must match.
+3. Role check against `derived_workspace_id`: `update`/`changeStatus`/`assign` → ≥ `agent`; `trash` → ≥ `admin`.
+4. UPDATE with explicit actor fields.
+
+**`customer.restore({ customer_id })`**
+1. `SELECT id, workspace_id, contact_id, deleted_at FROM public.customers WHERE id = :customer_id FOR UPDATE` → null → `gate3.row_not_found`.
+2. `derived_workspace_id := row.workspace_id`. Input `workspace_id` rejected or must match.
+3. Role check ≥ `admin` against `derived_workspace_id`.
+4. `SELECT id, deleted_at FROM public.contacts WHERE id = row.contact_id AND workspace_id = derived_workspace_id FOR UPDATE`. If `deleted_at IS NOT NULL` → `gate3.contact_is_trashed`.
+5. UPDATE customer clearing `deleted_at` / `deleted_by` / `purge_after`, setting `updated_by`.
+6. Trigger `customers_validate_restore_uniqueness_bu` is the primary uniqueness guard. If a concurrent transaction commits first and triggers SQLSTATE `23505` on the partial UNIQUE index, the server fn catches and maps to typed `gate3.active_customer_already_exists`.
+
+All caller-supplied `workspace_id` values are advisory only. The authorization decision and the persisted `workspace_id` come from the loaded row (or, for `customer.create`, from the referenced contact row).
 
 ---
+
+
 
 ## 8. `app_events` integration
 
