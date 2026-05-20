@@ -385,6 +385,7 @@ Extend the existing `event_type` CHECK on `public.app_events` (Option A). Allow-
 | `customer.status_changed` | `customer`   | `from_status`, `to_status`                             | server fn | best-effort |
 | `customer.assigned`       | `customer`   | `from_assignee`, `to_assignee`                         | server fn | best-effort |
 | `customer.trashed`        | `customer`   | `reason` (`trash_reason` enum, §8.1)                   | server fn | best-effort |
+| `customer.restored`       | `customer`   | —                                                      | server fn | best-effort |
 
 ### 8.1 `trash_reason` enum
 
@@ -397,12 +398,23 @@ other
 ```
 
 `merge` intentionally excluded — merge/dedupe is not a Gate 3 feature.
-| `customer.restored`       | `customer`   | —                                                      | server fn | best-effort |
+
+### 8.2 CHECK constraint migration (explicit)
+
+The Gate 2 migration `docs/gate2-migrations/0013_gate2_app_events.sql` creates the `event_type` CHECK as part of the inline `CREATE TABLE`, which means Postgres auto-names it `app_events_event_type_check` (table name + column name + `_check`).
+
+Gate 3 migration must:
+
+1. Assert the existing constraint name in `pg_constraint` matches the expected `app_events_event_type_check` (joined via `conrelid = 'public.app_events'::regclass` and `contype = 'c'`). If the name does not match, the migration **fails loudly** with a `RAISE EXCEPTION 'gate3.app_events_check_name_drift: expected app_events_event_type_check, found %', actual_name` — no silent fix-up.
+2. `ALTER TABLE public.app_events DROP CONSTRAINT app_events_event_type_check;`
+3. `ALTER TABLE public.app_events ADD CONSTRAINT app_events_event_type_check CHECK (event_type IN (` *all Gate 2 values* + *all Gate 3 values from the §8 table* `));`
+
+Re-using the original constraint name keeps the schema stable and prevents a second conflicting CHECK from being added accidentally. The migration is idempotent for the Gate 3 value set (drop + recreate with deterministic value list).
 
 Rules:
 - **No PII** (no names, emails, phones, notes, addresses) in metadata. Only IDs, enums, and column-name lists.
 - Best-effort is acceptable because **clients cannot write CRM tables**, so direct DML cannot bypass audit. Bearer credentials are not issued in Gate 3, so `recordEventStrict` is not required.
-- `actor_user_id = auth.uid()`, `workspace_id = record.workspace_id`.
+- `actor_user_id = caller_user_id` (explicitly supplied by the server fn), `workspace_id = record.workspace_id`.
 
 ---
 
