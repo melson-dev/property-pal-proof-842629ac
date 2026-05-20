@@ -243,7 +243,7 @@ On `customers`:
 
 - `deleted_at`, `deleted_by`, `purge_after` on both tables; semantics in §4.3.
 - **All trash/restore goes through server functions** (`contact.trash`, `contact.restore`, `customer.trash`, `customer.restore`). The triggers in §4.3 make direct authenticated UPDATEs impossible (no UPDATE policy + state guard).
-- Server functions enforce role ≥ admin, set `deleted_by = auth.uid()`, set `purge_after = now() + interval '<TBD>'`, and call `recordEventBestEffort`.
+- Server functions enforce role ≥ admin, set `deleted_at = now()`, `deleted_by = auth.uid()`, `purge_after = now() + interval '30 days'`, and call `recordEventBestEffort`.
 - **Trashing a contact is blocked if any active customer references it.** Trigger raises; server fn surfaces a typed error to the client. No auto-cascade.
 - No hard delete in Gate 3. Future workflow is referenced in `docs/gate1-future-deletion-workflow.md`.
 
