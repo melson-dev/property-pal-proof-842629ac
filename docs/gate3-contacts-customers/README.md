@@ -496,6 +496,47 @@ Vitest harness (`src/lib/tests/`), dev only.
 - T48 `supabase linter` reports 0 new findings.
 - T49 Gate 2 import-boundary and storage tests still pass.
 
+### 9.10 Service-context guard & actor identity (v4)
+
+- T50 `private._internal_is_service_context()` returns **true** under the service-role client.
+- T51 `private._internal_is_service_context()` returns **false** under an authenticated end-user client.
+- T52 `private._internal_is_service_context()` returns **false** under an anon (no-JWT) client.
+- T53 Direct authenticated UPDATE attempting to toggle `contacts.deleted_at` (even if a future grant slipped through) → trash-state guard raises `gate3.trash_state_requires_service_context`. **Critical: `auth.uid()` is null is NOT a bypass path** — anon UPDATE with no `auth.uid()` is also rejected by the same guard.
+- T54 Service-role UPDATE that toggles `contacts.deleted_at` succeeds when actor fields are supplied.
+- T55 Service-role INSERT on `contacts` with `created_by = null` → `contacts_validate_actor_fields_biud` raises.
+- T56 Service-role INSERT on `contacts` with `updated_by = null` → raises.
+- T57 Service-role UPDATE on `contacts` with `updated_by = null` → raises.
+- T58 Service-role trash UPDATE with `deleted_by = null` → raises.
+- T59 `contact.create` populates `created_by` and `updated_by` from the caller's `userId`; values match `auth.users.id` of the calling persona.
+- T60 `contact.update` populates `updated_by` from the caller; `created_by` unchanged.
+- T61 `contact.trash` populates `deleted_by` and `updated_by` from the caller; sets `purge_after = now() + interval '30 days'`.
+- T62 `contact.restore` clears `deleted_at`, `deleted_by`, `purge_after`; updates `updated_by` to the caller.
+- T63 Same actor-identity assertions for `customer.create`/`update`/`changeStatus`/`assign`/`trash`/`restore` (T63a..T63f).
+
+### 9.11 Race conditions & restore uniqueness (v4)
+
+- T64 Concurrent execution: in two parallel transactions, T_A calls `contact.trash(c1)` and T_B calls `customer.create(workspace, contact=c1)`. Whichever commits first wins; the loser fails with a typed error (`gate3.contact_has_active_customer` for the trash or `gate3.contact_is_trashed` for the customer). **No interleaving leaves an active customer referencing a trashed contact.** Repeat N=20 iterations.
+- T65 `customer.create` against an already-trashed contact → rejected with `gate3.contact_is_trashed`.
+- T66 `customer.update` that would move an active customer onto a trashed contact → rejected (same trigger covers both).
+- T67 `customer.restore` succeeds when no other active customer for `(workspace_id, contact_id)` exists.
+- T68 `customer.restore` fails with typed error `gate3.active_customer_already_exists` when another active customer for `(workspace_id, contact_id)` already exists (trash A, create A', then try to restore A).
+
+### 9.12 Platform-admin server-function isolation (v4)
+
+- T69 Platform admin who is **not** a member of workspace W → `contact.create` in W rejected (membership check fails before any DB write).
+- T70 Same for `contact.update` / `contact.trash` / `contact.restore` in W.
+- T71 Same for `customer.create` / `update` / `changeStatus` / `assign` / `trash` / `restore` in W.
+- T72 Platform admin who is also a workspace admin of W → server functions succeed iff workspace-role check (≥ admin where required) passes; platform-admin status does not lower the role threshold.
+
+### 9.13 `app_events` CHECK migration (v4)
+
+- T73 Pre-migration: `pg_constraint` for `public.app_events` contains `app_events_event_type_check` with the Gate 2 value set only.
+- T74 Post-migration: the constraint exists with the **same name** and the value set is exactly Gate 2 ∪ Gate 3 (no duplicates, no extras).
+- T75 Inserting each Gate 3 `event_type` via service-role succeeds.
+- T76 Inserting an unknown `event_type` is rejected by the CHECK.
+- T77 If the migration is run against a DB where the constraint name differs (simulated by renaming first), it raises `gate3.app_events_check_name_drift` and does not create a second CHECK.
+- T78 PII-safe metadata: scanning all Gate 3 `app_events` rows produced during the test suite, no metadata field contains a name, email, phone number, address, or notes-shaped string (regex assertion; case-insensitive).
+
 ---
 
 ## 10. Open questions — all resolved (v3)
