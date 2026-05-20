@@ -477,7 +477,7 @@ issues **two separate PostgREST requests in two separate transactions**. The row
 | `customer.changeStatus`   | `server_gate3_customer_change_status`              | loaded-row authorization + active/trash state           |
 | `customer.assign`         | `server_gate3_customer_assign`                     | loaded-row authorization + assignment membership check  |
 | `customer.trash`          | `server_gate3_customer_trash`                      | atomic state + actor validation                         |
-| `customer.restore`        | `server_gate3_customer_restore`                    | locks customer + contact, uniqueness, clears trash      |
+| `customer.restore`        | `server_gate3_customer_restore`                    | locks **contact then customer** (global lock order), rechecks state, uniqueness, clears trash |
 
 **Function categorization (per Codex):**
 - **A. Non-race-sensitive simple operations** — none in Gate 3. (No Gate 3 mutation qualifies; all are loaded-row-authorized.)
