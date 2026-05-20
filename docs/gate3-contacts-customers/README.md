@@ -1,15 +1,32 @@
-# Gate 3 — Contacts & Customers Foundation (REVIEW-ONLY, v5 patch)
+# Gate 3 — Contacts & Customers Foundation (REVIEW-ONLY, v6 patch)
 
-Status: **review-only, v5**. No SQL applied. No UI. No properties. No billing/AI/PDF/admin. Gate 4 not started.
+Status: **review-only, v6**. No SQL applied. No UI. No properties. No billing/AI/PDF/admin. Gate 4 not started.
 
-v5 delta vs v4 (per Codex review):
-- **Authorization is bound to the loaded row's `workspace_id`, never caller input.** All mutation server functions other than `*.create` take a row id (`contact_id` / `customer_id`), `SELECT ... FOR UPDATE` the target row inside `supabaseAdmin`, derive `workspace_id` from the loaded row, then assert caller role against **that** workspace. Caller-supplied `workspace_id` on update/trash/restore/changeStatus/assign is either rejected outright or required to equal the loaded value but **never used for authorization**. Closes a service-role spoofing path where a caller in workspace A could mutate a row in workspace B by supplying their own `workspace_id`. (§7 common contract, §7.3; T79–T86)
-- **`customer.create` derives `workspace_id` from the referenced contact row, not from input.** Server loads the contact by `contact_id` `FOR UPDATE`, rejects if trashed, derives `workspace_id` from the contact row, then checks caller role against that workspace and inserts the customer with that workspace_id. Any caller-supplied `workspace_id` is rejected or must match — but is not the authorization source. (§7.3; T87–T88)
-- **`customer.restore` rejected if linked contact is trashed.** Server function loads both the customer (`FOR UPDATE`) and its contact (`FOR UPDATE`); if contact is trashed, raises typed `gate3.contact_is_trashed` before any DB mutation. (§7.3; T91)
-- **`customer.restore` typed unique violation.** Trigger `customers_validate_restore_uniqueness_bu` is the primary guard. If a concurrent transaction nonetheless triggers the partial UNIQUE index (Postgres SQLSTATE 23505 on `(workspace_id, contact_id) WHERE deleted_at is null`), the server function maps `23505` to typed `gate3.active_customer_already_exists`. (§7.3; T92)
-- **Active-row invariant trigger.** New trigger pair `*_active_row_invariant_aiud` (AFTER INSERT/UPDATE) asserts the final stored state: active rows (`deleted_at IS NULL`) must have `deleted_by IS NULL` and `purge_after IS NULL`; trashed rows (`deleted_at IS NOT NULL`) must have `deleted_by IS NOT NULL` and `purge_after IS NOT NULL`. Raises typed `gate3.active_row_invariant_violation` / `gate3.trashed_row_invariant_violation`. Runs AFTER so BEFORE triggers can normalize; the **final** stored state never allows active rows to retain stale `purge_after` or `deleted_by`. (§4.3; T93–T95)
-- **Restore cleanup fields fully specified.** `contact.restore` and `customer.restore` clear `deleted_at`, `deleted_by`, `purge_after` and set `updated_by = caller_user_id`. The active-row invariant trigger enforces this at storage time. (§7.2; T89–T90)
-- **Platform admin remains zero-CRM-access.** Reaffirmed: platform-admin status alone never authorizes a CRM mutation; caller must be a workspace member with the required role in the **loaded row's** workspace. (§7 common contract)
+v6 delta vs v5 (per Codex review):
+- **Transactional-RPC implementation rule (mandatory).** `SELECT ... FOR UPDATE` only protects against races when it runs in the **same DB transaction** as the mutation it guards. A TanStack server function that issues `supabaseAdmin.from(...).select()` followed by `supabaseAdmin.from(...).update()` runs them as **two separate PostgREST requests in two separate transactions** — the row lock is released immediately after the SELECT, and the race protection is illusory. To close this, every Gate 3 mutation that depends on row locks, atomic validation, loaded-row authorization, or active/trashed uniqueness MUST be implemented as a single service-role-only Postgres RPC and called from the server function via `supabaseAdmin.rpc(...)`. Multi-statement Supabase REST chains for these mutations are forbidden. (§7.4; T96, T98, T99)
+- **Default: all Gate 3 mutations use transactional RPCs.** To prevent future accidental split-transaction bugs and to keep behavior uniform, every Gate 3 mutation server function — including `contact.create` and `contact.update` — calls a dedicated RPC. The §7.3 loaded-row authorization spec is implemented **inside** the RPC, in the same transaction as the mutation. (§7.4)
+- **RPC surface, grants, and exposure.** New private/public RPC pair per mutation, naming convention `private._internal_gate3_<entity>_<action>(_actor_user_id uuid, _row_id uuid, ...)` (core) and `public.server_gate3_<entity>_<action>(...)` (thin wrapper). `SECURITY DEFINER`, `SET search_path = ''`, fully schema-qualified, owned by a least-privileged role. `REVOKE ALL ... FROM public, anon, authenticated; GRANT EXECUTE ... TO service_role`. Callable only by the TanStack server function via `supabaseAdmin`. The browser/client cannot call them directly (PostgREST RPC is blocked by grants). (§7.4; T97, T100)
+- **`app_events` strategy under RPC.** Default: RPC returns a small **non-PII DTO** (`row_id`, `workspace_id`, `event_type`, allow-listed `metadata` keys); TanStack server function calls `recordEventBestEffort` after RPC success. Best-effort is acceptable because Gate 3 does not issue bearer credentials and direct client DML on `contacts`/`customers` is denied. If a future Gate 3 event must be atomic with the mutation, that specific RPC may insert into `app_events` in the same transaction — but Gate 3 ships with the best-effort-after-RPC pattern. (§7.4, §8)
+- **Authorization stays loaded-row-based but now executes inside the RPC.** Caller-supplied `workspace_id` on existing-row mutations is rejected or required to match the loaded row's value but **never used for authorization**. RPC performs `SELECT ... FOR UPDATE`, derives `workspace_id`, checks role via `private._internal_*` helpers against the derived workspace, validates trash/active state, validates actor fields, mutates, and returns the DTO — all in one transaction.
+- **Platform-admin rule unchanged.** Platform-admin status alone does not authorize any Gate 3 RPC. The RPC's role check requires actual workspace membership at the required role in the loaded row's workspace. (§7.4; T101)
+
+v5 deltas (still in force):
+- Authorization is bound to the loaded row's `workspace_id`, never caller input. (§7, §7.3 — now executed inside the RPC.)
+- `customer.create` derives `workspace_id` from the referenced contact row. (Inside the RPC.)
+- `customer.restore` rejected if linked contact is trashed.
+- Concurrent unique violation mapped to typed `gate3.active_customer_already_exists`.
+- Active-row invariant trigger on both tables.
+- Restore clears `deleted_at` / `deleted_by` / `purge_after`, sets `updated_by`.
+- Platform admin remains zero CRM access.
+
+v4 deltas (still in force):
+- Service-context detection hardened via `private._internal_is_service_context()` (not `auth.uid() is null`).
+- Actor identity (`created_by`/`updated_by`/`deleted_by`) supplied explicitly by server functions; triggers validate non-NULL and never derive from session.
+- Contact-trash / customer-create race closed via `SELECT ... FOR UPDATE` on referenced contact with aligned lock order (now executed inside the RPC).
+- Restore uniqueness surfaced via typed `gate3.active_customer_already_exists` (also mapped from concurrent 23505).
+- Platform admin gets zero CRM access via server functions unless also a workspace member with the required role.
+- `app_events` CHECK migrated by named drop/recreate with name-drift assertion.
+- `customers.pipeline_stage` and `customers.last_activity_at` deferred.
 
 v4 deltas (still in force):
 - Service-context detection hardened via `private._internal_is_service_context()` (not `auth.uid() is null`).
@@ -427,7 +444,110 @@ Canonical pseudocode for the loaded-row authorization rule. Every server functio
 
 All caller-supplied `workspace_id` values are advisory only. The authorization decision and the persisted `workspace_id` come from the loaded row (or, for `customer.create`, from the referenced contact row).
 
+The pseudocode above describes the **logical** authorization steps. The **physical** implementation lives inside a single transactional Postgres RPC per mutation — see §7.4.
+
 ---
+
+### 7.4 Transactional RPC implementation rule (v6, mandatory)
+
+**Problem.** `SELECT ... FOR UPDATE` only protects against races when it runs in the **same Postgres transaction** as the subsequent UPDATE/INSERT. A TanStack server function calling:
+
+```ts
+const { data: row } = await supabaseAdmin.from('contacts').select(...).eq('id', id).single(); // tx 1
+// ...validate in JS...
+const { error } = await supabaseAdmin.from('contacts').update({ ... }).eq('id', id);          // tx 2
+```
+
+issues **two separate PostgREST requests in two separate transactions**. The row lock from `tx 1` is released immediately. Any concurrent writer can interleave between `tx 1` and `tx 2`, defeating §7.3's loaded-row authorization, contact-trash/customer-create serialization, and restore-uniqueness check.
+
+**Rule.** Every Gate 3 mutation that depends on row locks, atomic validation, loaded-row authorization, or active/trashed uniqueness MUST be implemented as a single service-role-only Postgres RPC and invoked via `supabaseAdmin.rpc(...)`. Multi-statement Supabase REST chains (`.select()` followed by `.update()`/`.insert()`/`.delete()`) for these mutations are **forbidden**.
+
+**Default in Gate 3: ALL mutations are RPC-implemented**, to keep behavior uniform and prevent future regressions:
+
+| server function           | RPC                                                | reason RPC is required                                  |
+|---------------------------|----------------------------------------------------|---------------------------------------------------------|
+| `contact.create`          | `server_gate3_contact_create`                      | uniform pattern; transactional actor/identity guards    |
+| `contact.update`          | `server_gate3_contact_update`                      | loaded-row authorization + immutability in one tx       |
+| `contact.trash`           | `server_gate3_contact_trash`                       | locks customers, blocks if active customer references   |
+| `contact.restore`         | `server_gate3_contact_restore`                     | locks row, validates trash state, clears trash fields   |
+| `customer.create`         | `server_gate3_customer_create`                     | locks contact, derives workspace, uniqueness, insert    |
+| `customer.update`         | `server_gate3_customer_update`                     | loaded-row authorization + immutable field protection   |
+| `customer.changeStatus`   | `server_gate3_customer_change_status`              | loaded-row authorization + active/trash state           |
+| `customer.assign`         | `server_gate3_customer_assign`                     | loaded-row authorization + assignment membership check  |
+| `customer.trash`          | `server_gate3_customer_trash`                      | atomic state + actor validation                         |
+| `customer.restore`        | `server_gate3_customer_restore`                    | locks customer + contact, uniqueness, clears trash      |
+
+**Function categorization (per Codex):**
+- **A. Non-race-sensitive simple operations** — none in Gate 3. (No Gate 3 mutation qualifies; all are loaded-row-authorized.)
+- **B. Lock-sensitive operations requiring transactional RPC** — every Gate 3 mutation above.
+
+#### 7.4.1 RPC layering
+
+Two-layer pattern per mutation:
+
+- `private._internal_gate3_<entity>_<action>(_actor_user_id uuid, _row_id uuid, _payload jsonb)` — core. Performs `SELECT ... FOR UPDATE`, derives workspace, role check, trash/state validation, mutation, returns DTO.
+- `public.server_gate3_<entity>_<action>(...)` — thin wrapper. Calls the private core. Exists only so PostgREST has a callable surface for `supabaseAdmin.rpc(...)`. No logic beyond delegating to the private core.
+
+All RPCs:
+- `LANGUAGE plpgsql`
+- `SECURITY DEFINER`
+- `SET search_path = ''`
+- Every reference fully schema-qualified (`public.contacts`, `private._internal_*`, `extensions.*`).
+- Owned by the least-privileged role permitted by Supabase (the default `postgres` superuser is acceptable in Lovable Cloud; if a dedicated owner role is later introduced, RPCs must be re-owned).
+
+#### 7.4.2 RPC grants (mandatory)
+
+For both private and public RPCs:
+
+```sql
+REVOKE ALL ON FUNCTION public.server_gate3_<entity>_<action>(...) FROM public, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.server_gate3_<entity>_<action>(...) TO service_role;
+```
+
+The private `_internal_*` RPCs are not granted to any role (only the SECURITY DEFINER wrapper can reach them through `private` schema usage; `private` schema USAGE is granted only to `service_role` per Gate 1 conventions).
+
+The browser/client **cannot** call these RPCs directly — PostgREST will return `42501 permission denied for function`. The only call site is the TanStack server function running with `supabaseAdmin`.
+
+#### 7.4.3 RPC inputs and DTO
+
+Inputs: `_actor_user_id uuid` (passed from the TanStack server function's authenticated `userId`; the RPC does **not** call `auth.uid()` — it runs under service role), `_row_id uuid` (or `_contact_id uuid` for `customer.create`), `_payload jsonb` (mutation-specific, validated by Zod at the server-function layer and re-validated by RPC where structurally necessary).
+
+Returns: a small **non-PII DTO** with:
+- `row_id uuid` (the mutated row)
+- `workspace_id uuid` (loaded-row value, for audit binding)
+- `event_type text` (e.g. `'contact.trashed'`)
+- `metadata jsonb` (allow-listed keys only per §8 — no names/emails/phones/notes/addresses)
+
+The TanStack server function uses the DTO to call `recordEventBestEffort({...})` after the RPC succeeds.
+
+#### 7.4.4 Typed errors
+
+RPCs raise with stable error codes (`gate3.row_not_found`, `gate3.workspace_id_mismatch`, `gate3.forbidden`, `gate3.contact_is_trashed`, `gate3.contact_has_active_customer`, `gate3.active_customer_already_exists`, `gate3.active_row_invariant_violation`, `gate3.trashed_row_invariant_violation`, `gate3.actor_field_required`). The TanStack server function maps these to the public error envelope and HTTP status. SQLSTATE `23505` from the partial UNIQUE index is mapped (by the RPC, before it returns) to `gate3.active_customer_already_exists`.
+
+#### 7.4.5 Server-function obligations (unchanged + reaffirmed)
+
+The TanStack `createServerFn` layer still:
+- requires an authenticated user via `requireSupabaseAuth`;
+- validates input with Zod (no PII echoed in errors);
+- passes `caller_user_id` as `_actor_user_id`;
+- calls the RPC using the service-role `supabaseAdmin` client;
+- does **not** trust caller-supplied `workspace_id` for existing-row mutations (either rejects the field at the Zod layer, or forwards for RPC-side equality check; never uses it for authorization);
+- maps typed DB errors to stable API errors;
+- calls `recordEventBestEffort` with the DTO returned by the RPC after success;
+- never issues separate REST `.select()` + `.update()`/`.insert()` chains for Gate 3 mutations (T99 static scan enforces this).
+
+#### 7.4.6 `app_events` strategy under the RPC model
+
+Gate 3 default: **best-effort after successful RPC**. Rationale:
+- Direct client DML on `contacts`/`customers` is denied (no policy, no grant), so audit cannot be bypassed by clients.
+- Gate 3 does not issue bearer credentials.
+- `recordEventStrict` is reserved for future bearer-issuing flows (signed URLs, etc.).
+
+If a future Gate 3 sub-event must be atomic with the mutation (none currently identified), that specific RPC may insert into `public.app_events` in the same transaction. Gate 3 ships with the best-effort-after-RPC pattern as the documented default.
+
+---
+
+
 
 
 
@@ -620,7 +740,18 @@ Personas: `userA` is admin of `wsA` only; `userB` is admin of `wsB` only. A `con
 - T94 Active-row invariant — UPDATE: service-role UPDATE that clears `deleted_at` but leaves `purge_after` non-NULL → raises `gate3.active_row_invariant_violation`. Same assertion for `customers`.
 - T95 Trashed-row invariant: service-role UPDATE that sets `deleted_at = now()` but leaves `deleted_by IS NULL` → raises (also caught by `*_validate_actor_fields_biud`, but T95 asserts the AFTER invariant fires too if BEFORE is bypassed). Service-role trash UPDATE with `purge_after = NULL` → raises `gate3.trashed_row_invariant_violation`.
 
+### 9.15 Transactional RPC implementation (v6)
+
+- T96 Lock-sensitive mutations run in **one DB transaction**: for each Gate 3 mutation, the server function makes exactly one `supabaseAdmin.rpc('server_gate3_*', ...)` call and no separate `.select()`/`.update()`/`.insert()`/`.delete()` calls on `contacts`/`customers` before or after. Verified per-mutation by spying on the `supabaseAdmin` client in a test harness.
+- T97 RPC grants: each `public.server_gate3_*` function has `EXECUTE` granted **only** to `service_role`; calling it as `authenticated` returns SQLSTATE `42501`; calling it as `anon` returns `42501`. Asserted via `information_schema.role_routine_grants` (or `pg_proc` + `has_function_privilege`).
+- T98 Contact-trash / customer-create concurrency runs against the **real DB RPC**: in two parallel transactions, T_A calls `server_gate3_contact_trash(_actor, c1)` and T_B calls `server_gate3_customer_create(_actor, c1, ...)`. Repeat N=20. The loser surfaces typed `gate3.contact_has_active_customer` or `gate3.contact_is_trashed`. **No interleaving leaves an active customer referencing a trashed contact.** Replaces the v4 T64 mock-handler variant for the lock-sensitive path.
+- T99 Static scan: an AST-based test (or `ts-morph` walk) over `src/lib/*.functions.ts` and `*.server.ts` asserts that for each Gate 3 mutation server function, the handler body contains exactly one `supabaseAdmin.rpc('server_gate3_*', ...)` call and zero `supabaseAdmin.from('contacts'|'customers').(select|update|insert|delete|upsert)(...)` calls. Catches future split-transaction regressions at PR time.
+- T100 Browser/client cannot call Gate 3 mutation RPCs directly: from a persona's RLS-scoped Supabase client (`anon`/`authenticated`), `client.rpc('server_gate3_contact_trash', {...})` returns `42501 permission denied for function`. Repeated for one representative RPC per entity.
+- T101 Platform admin without workspace membership cannot mutate via either path: (a) calling the TanStack server function as a platform-admin-only persona → rejected before RPC; (b) calling `supabaseAdmin.rpc('server_gate3_*', { _actor_user_id: platform_admin.id, ... })` directly → the RPC's internal role check against the loaded row's workspace rejects with `gate3.forbidden`. Asserts the RPC enforces the rule independently of the server-function layer.
+
 ---
+
+
 
 
 
@@ -668,10 +799,13 @@ No open questions remain. Plan is ready for Codex final review before SQL.
 | Platform admin gains CRM mutation via server fn | server fn membership check rejects platform-admin-only callers; T69–T72 enforce |
 | `app_events` CHECK silently duplicated or drifted | named constraint drop/recreate with name-drift assertion; T73–T77 enforce |
 | `pipeline_stage`/`last_activity_at` re-introduced without consumer | deferred from Gate 3; absent in §2.2; future gate adds with explicit non-authorization marking |
-| Cross-workspace spoof via caller-supplied `workspace_id` under service-role | §7.3 loaded-row authorization rule; T79–T88 enforce on every non-create + `customer.create` |
+| Cross-workspace spoof via caller-supplied `workspace_id` under service-role | §7.3 loaded-row authorization rule executed inside transactional RPC (§7.4); T79–T88 enforce |
 | Restore leaves stale `purge_after`/`deleted_by` on active row | active-row invariant trigger `*_active_row_invariant_aiud`; T93–T95 enforce |
-| `customer.restore` revives onto a now-trashed contact | server fn `FOR UPDATE` loads contact and raises `gate3.contact_is_trashed`; T91 enforces |
-| Concurrent 23505 leaks raw Postgres error | server fn maps SQLSTATE 23505 to typed `gate3.active_customer_already_exists`; T92 enforces |
+| `customer.restore` revives onto a now-trashed contact | RPC locks customer + contact, raises `gate3.contact_is_trashed`; T91 enforces |
+| Concurrent 23505 leaks raw Postgres error | RPC maps SQLSTATE 23505 to typed `gate3.active_customer_already_exists`; T92 enforces |
+| Split-transaction race (REST `.select()` + `.update()`) silently defeats lock-based protection | **Transactional-RPC rule (§7.4)**: all Gate 3 mutations implemented as single service-role-only RPCs; T96 (single-rpc-call), T98 (real-DB concurrency), T99 (static AST scan) enforce |
+| Gate 3 mutation RPC accidentally callable by `authenticated` or `anon` | `REVOKE ALL ... FROM public, anon, authenticated; GRANT EXECUTE TO service_role`; T97, T100 enforce |
+| Platform admin bypasses RPC role check | RPC performs its own role check against loaded row's workspace independently of server-fn layer; T101 enforces |
 
 ---
 
@@ -689,16 +823,16 @@ No open questions remain. Plan is ready for Codex final review before SQL.
 
 ---
 
-**Next step:** Codex final review of v5. After sign-off, Gate 3 will be split into:
+**Next step:** Codex final review of v6. After sign-off, Gate 3 will be split into:
 - 3A — extensions (`citext`, `pg_trgm` in `extensions`) + enums (`contact_kind`, `customer_status`, `customer_source`, `trash_reason`) + tables + indexes
-- 3B — triggers (display_name, immutability, timestamps, actor-field validation, integrity with `FOR UPDATE` lock, trash-state-guard via `_internal_is_service_context()`, trash-block-with-active-customer, restore-uniqueness, **active-row invariant (v5)**, search) + `private._internal_is_service_context()` helper
+- 3B — triggers (display_name, immutability, timestamps, actor-field validation, integrity with `FOR UPDATE` lock, trash-state-guard via `_internal_is_service_context()`, trash-block-with-active-customer, restore-uniqueness, active-row invariant, search) + `private._internal_is_service_context()` helper
 - 3C — RLS policies + read-only grants
-- 3D — `app_events` CHECK migration (named drop/recreate with drift assertion) + server functions (`contact.create/update/trash/restore`, `customer.create/update/changeStatus/assign/trash/restore`) implementing the **§7.3 loaded-row authorization spec**, explicit actor-field payloads, platform-admin isolation, and 23505 → typed-error mapping
-- 3E — runtime test suite G3-T1..T95
+- 3D — `app_events` CHECK migration (named drop/recreate with drift assertion) + **transactional RPCs** (`private._internal_gate3_*` + `public.server_gate3_*` per §7.4, with `SECURITY DEFINER`, `search_path = ''`, `REVOKE ALL ... GRANT EXECUTE TO service_role`) implementing §7.3 loaded-row authorization + actor-field payloads + platform-admin isolation + 23505 → typed-error mapping. TanStack server functions become thin RPC callers.
+- 3E — runtime test suite G3-T1..T101 (includes static AST scan T99 and real-DB concurrency T98)
 
 ---
 
-## Gate 3 v5 final summary
+## Gate 3 v6 final summary
 
 ### Final tables
 - `public.contacts`
@@ -715,30 +849,74 @@ No open questions remain. Plan is ready for Codex final review before SQL.
 ### Final server functions (Gate 3 surface)
 - `contact.create`, `contact.update`, `contact.trash`, `contact.restore`
 - `customer.create`, `customer.update`, `customer.changeStatus`, `customer.assign`, `customer.trash`, `customer.restore`
+- Each server function is a **thin RPC caller**: it requires `requireSupabaseAuth`, validates input with Zod, calls exactly one `supabaseAdmin.rpc('server_gate3_*', ...)`, maps typed errors, and emits `recordEventBestEffort` using the DTO returned by the RPC. No `.select()` / `.update()` / `.insert()` / `.delete()` chains for Gate 3 mutations.
+
+### Final RPC surface (v6)
+- `public.server_gate3_contact_create`, `..._contact_update`, `..._contact_trash`, `..._contact_restore`
+- `public.server_gate3_customer_create`, `..._customer_update`, `..._customer_change_status`, `..._customer_assign`, `..._customer_trash`, `..._customer_restore`
+- Each wraps a `private._internal_gate3_*` core. `SECURITY DEFINER`, `SET search_path = ''`, fully schema-qualified. `REVOKE ALL ... FROM public, anon, authenticated; GRANT EXECUTE ... TO service_role`. Browser/client cannot invoke directly.
 
 ### Final RLS posture
 - SELECT-only for `authenticated` on both tables (active rows for members; trash for ≥ admin).
 - **No** INSERT/UPDATE/DELETE policies. **No** write grants to `authenticated`/`anon`.
-- **No** `current_user_is_platform_admin()` in any CRM policy. Server functions also reject platform-admin-only callers; **authorization is bound to the loaded row's `workspace_id` (v5)**, not caller input.
-- Triggers enforce immutability, actor-field validation (non-NULL on create/update/trash), trash-state-guard via `private._internal_is_service_context()` (not `auth.uid() is null`), trash-block-with-active-customer (with row lock), restore-uniqueness, **active-row invariant (v5)**, integrity (with `FOR UPDATE` on referenced contact), display_name compute, timestamps, search refresh.
+- **No** `current_user_is_platform_admin()` in any CRM policy. Server functions and RPCs both reject platform-admin-only callers; **authorization is bound to the loaded row's `workspace_id` (v5) and executed inside a transactional RPC (v6)**, not caller input.
+- Triggers enforce immutability, actor-field validation (non-NULL on create/update/trash), trash-state-guard via `private._internal_is_service_context()` (not `auth.uid() is null`), trash-block-with-active-customer (with row lock), restore-uniqueness, active-row invariant, integrity (with `FOR UPDATE` on referenced contact), display_name compute, timestamps, search refresh.
 
 ### Final `app_events` additions
-`contact.created`, `contact.updated`, `contact.trashed`, `contact.restored`, `customer.created`, `customer.updated`, `customer.status_changed`, `customer.assigned`, `customer.trashed`, `customer.restored` — all best-effort, allow-listed metadata, no PII. CHECK constraint migrated by named drop/recreate with drift assertion (§8.2). `workspace_id` recorded from the **loaded row**.
+`contact.created`, `contact.updated`, `contact.trashed`, `contact.restored`, `customer.created`, `customer.updated`, `customer.status_changed`, `customer.assigned`, `customer.trashed`, `customer.restored` — all best-effort, allow-listed metadata, no PII. CHECK constraint migrated by named drop/recreate with drift assertion (§8.2). `workspace_id` recorded from the **loaded row** (via DTO returned by the RPC). Best-effort-after-RPC is the documented Gate 3 default (§7.4.6).
 
 ### Final test list
-G3-T1..T95 (§9). v5 adds T79–T95 covering cross-workspace spoof on every non-create mutation (T79–T86), `customer.create` deriving workspace from contact row (T87–T88), restore cleanup of `deleted_at`/`deleted_by`/`purge_after` (T89–T90), `customer.restore` rejected when linked contact trashed (T91), concurrent 23505 mapping to typed `gate3.active_customer_already_exists` (T92), and active/trashed-row invariant triggers (T93–T95).
+G3-T1..T101 (§9). v6 adds T96–T101: single-RPC-call assertion per mutation (T96), RPC grants (T97), real-DB concurrency against the RPC (T98), AST static scan forbidding split-transaction REST chains (T99), client-cannot-call-RPC (T100), and platform-admin-cannot-mutate-via-either-path (T101).
 
-### Remaining risks (post-v5)
+### Remaining risks (post-v6)
 - `extensions.citext` reference fails on this Supabase setup → mitigated by the documented fallback path: switch to `text` + normalized columns **before** SQL apply.
 - Server phone normalizer produces a false-negative E.164 → mitigated by always preserving `primary_phone_raw` and including digit-folded copy in search.
 - 30-day `purge_after` with no purge job → trashed rows accumulate; acceptable until the hardening gate ships the purge sweeper.
 - `customer_status` enum churn → additive-only ALTER TYPE in future gates.
 - `auth.role()` semantics in trigger context vary across Supabase versions → `_internal_is_service_context()` ORs `current_setting('request.jwt.claim.role', true)` with `auth.role()`; T50 must pass against the actual deployed environment before 3B is merged.
-- Lock-order regressions in future triggers that touch both `contacts` and `customers` → §4.3 documents the canonical order (contact → customers ordered by id); future triggers must follow it or the race tests (T64) will detect a deadlock.
-- A future server-function author forgets the §7.3 loaded-row rule and authorizes off caller input → cross-workspace spoof tests T79–T86 fail loudly in CI; §7.3 is the canonical reference.
+- Lock-order regressions in future triggers that touch both `contacts` and `customers` → §4.3 documents the canonical order (contact → customers ordered by id); future triggers (and RPCs) must follow it.
+- A future contributor implements a Gate 3 mutation as REST `.select()` + `.update()` → T99 static scan fails CI; §7.4 is the canonical reference.
+- A future Gate 3 RPC is granted to `authenticated` or `anon` by mistake → T97 / T100 fail.
 
 ### Readiness
-**Ready for Codex final review before SQL.** All v4 Codex feedback items addressed. No open questions. No deferred decisions blocking 3A.
+**Ready for Codex final review before SQL and server-function docs.** All v5 Codex feedback items addressed (transactional-RPC blocker resolved). No open questions. No deferred decisions blocking 3A.
+
+---
+
+## Gate 3 v6 patch report
+
+Changes applied vs v5:
+1. **Transactional-RPC implementation rule** added as new §7.4. `SELECT ... FOR UPDATE` from PostgREST runs in its own transaction; lock-based race protection requires the mutation to run in the **same** transaction. Therefore every Gate 3 mutation that depends on row locks, atomic validation, loaded-row authorization, or active/trashed uniqueness MUST be a single service-role-only Postgres RPC invoked via `supabaseAdmin.rpc(...)`. Multi-statement REST chains for these mutations are forbidden. (§7.4; T96, T98, T99)
+2. **Default: all Gate 3 mutations use transactional RPCs** (including `contact.create` and `contact.update`) to keep behavior uniform and prevent future accidental split-transaction bugs. The §7.3 loaded-row authorization spec is now executed **inside** the RPC, in the same transaction as the mutation. (§7.4; full RPC surface listed)
+3. **Two-layer RPC pattern**: `private._internal_gate3_<entity>_<action>` core + `public.server_gate3_<entity>_<action>` thin wrapper. `SECURITY DEFINER`, `SET search_path = ''`, fully schema-qualified. (§7.4.1)
+4. **RPC grants** specified: `REVOKE ALL ON FUNCTION ... FROM public, anon, authenticated; GRANT EXECUTE ON FUNCTION ... TO service_role`. Private cores not granted to any role. Browser/client cannot call directly — PostgREST returns `42501`. (§7.4.2; T97, T100)
+5. **RPC inputs/DTO**: `_actor_user_id` is passed from the TanStack server-function layer; RPC does not call `auth.uid()` (it runs under service role). RPC returns a small **non-PII DTO** (`row_id`, `workspace_id`, `event_type`, allow-listed `metadata`). (§7.4.3)
+6. **Typed errors centralized in the RPC**: `gate3.row_not_found`, `gate3.workspace_id_mismatch`, `gate3.forbidden`, `gate3.contact_is_trashed`, `gate3.contact_has_active_customer`, `gate3.active_customer_already_exists`, `gate3.active_row_invariant_violation`, `gate3.trashed_row_invariant_violation`, `gate3.actor_field_required`. SQLSTATE 23505 → `gate3.active_customer_already_exists` mapped inside the RPC. (§7.4.4)
+7. **Server-function obligations reaffirmed**: outer `requireSupabaseAuth`, Zod input validation, pass `caller_user_id` as `_actor_user_id`, never trust caller `workspace_id` for existing-row mutations, map typed DB errors to stable API errors, call `recordEventBestEffort` with RPC DTO after success. No separate REST select/update chains for Gate 3 mutations. (§7.4.5)
+8. **`app_events` strategy under RPC**: default = best-effort after successful RPC (Gate 3 does not issue bearer credentials; direct client DML is denied). Atomic in-RPC insert is permitted for future events that need it; none required in Gate 3. (§7.4.6, §8)
+9. **Function categorization**: per Codex — A (non-race-sensitive simple ops, may use REST): **none in Gate 3**. B (lock-sensitive, requires transactional RPC): **all 10 Gate 3 mutations**. (§7.4)
+10. **Tests added** (T96–T101): single-RPC-call assertion, RPC grants, real-DB concurrency, AST static scan, client-cannot-call-RPC, platform-admin-cannot-mutate-via-either-path. Test count grows from 95 → 101. (§9.15)
+11. **Sub-gate breakdown updated**: 3D now produces the RPC pair per mutation plus the thin server-function callers; 3E runs G3-T1..T101.
+12. **Risks table extended** with 3 v6-specific risks (split-transaction race, RPC-granted-to-wrong-role, platform-admin-bypasses-RPC). (§11)
+
+All previously approved decisions preserved:
+- server-function-mediated writes (now RPC-backed)
+- no client INSERT/UPDATE/DELETE on contacts/customers
+- SELECT-only RLS
+- no platform-admin CRM RLS escape hatch
+- `contacts.notes` absent
+- `display_name` DB-computed
+- identity/tenancy immutability
+- contact trash blocked by active customers
+- customer create locks referenced contact row (inside RPC)
+- service context helper, not `auth.uid() is null`
+- actor fields explicitly passed by server functions to RPC
+- row-derived authorization (executed inside RPC)
+- Turkish search
+- PII-safe `app_events`
+- no UI, no SQL yet, no implementation yet
+
+**Readiness: ready for Codex final review before SQL and server-function docs.**
 
 ---
 
