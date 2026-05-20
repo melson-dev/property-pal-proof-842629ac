@@ -330,9 +330,15 @@ All under `src/lib/` as `*.functions.ts` + `*.server.ts` per the Gate 2B layerin
 - `customer.restore`
 
 Common contract:
-- Validate input with Zod (no PII echoed in error messages).
-- Resolve `workspace_id` from the input and assert caller membership / role via the existing Gate 1 workspace-role helpers (`current_user_has_min_workspace_role`, `current_user_is_workspace_member`).
-- **Platform-admin status alone gives no Gate 3 CRM access.** A platform admin who is not also a workspace member with the required role MUST be rejected by the server function before any DB mutation. There is no platform-admin escape hatch in Gate 3.
+- Validate input with Zod (no PII echoed in error messages). Input schemas use **row ids** (`contact_id` / `customer_id`) for all non-create mutations.
+- **Authorization rule (v5, mandatory):** for every mutation other than `*.create`, the server function MUST:
+  1. Open `supabaseAdmin` and `SELECT ... FOR UPDATE` the target row by its row id.
+  2. If the row does not exist (or is filtered by trash semantics inappropriate for the call), return typed `gate3.row_not_found`.
+  3. Derive `workspace_id` from the **loaded row** — never from caller input.
+  4. Assert caller role against that derived `workspace_id` via existing Gate 1 helpers (`current_user_has_min_workspace_role`, `current_user_is_workspace_member`). Reject otherwise.
+  5. If the input schema permits a `workspace_id` field, **either reject any caller-supplied `workspace_id` outright (preferred), or require it to equal the loaded value**; never use it as the authorization source.
+- **`*.create` authorization:** `contact.create` accepts caller `workspace_id` and checks role against it. `customer.create` accepts `contact_id`; server loads the contact `FOR UPDATE`, rejects if trashed (`gate3.contact_is_trashed`), derives `workspace_id` from the contact row, then asserts caller role against that derived workspace. Caller-supplied `workspace_id` on `customer.create` is rejected or must match the contact's workspace — but is not the authorization source.
+- **Platform-admin status alone gives no Gate 3 CRM access.** A platform admin who is not also a workspace member with the required role in the **loaded row's workspace** MUST be rejected by the server function before any DB mutation. There is no platform-admin escape hatch in Gate 3.
 - Mutate via `supabaseAdmin` (service-role) so triggers see `private._internal_is_service_context() = true` and the trash-state-guard accepts the toggle. The trigger does NOT use `auth.uid() is null` for this decision.
 - **Server function explicitly supplies actor fields on every mutation:**
   - `*.create`: payload includes `created_by = caller_user_id` and `updated_by = caller_user_id`.
@@ -341,7 +347,8 @@ Common contract:
   - `*.restore`: payload includes `updated_by = caller_user_id`, `deleted_at = null`, `deleted_by = null`, `purge_after = null`.
   - Triggers raise typed errors if any required actor field is NULL. Triggers never overwrite actor fields to NULL and never set actor from `auth.uid()` for service-role writes.
 - For `*.update` server fns, server explicitly excludes immutable columns (`id`, `workspace_id`, `contact_id`, `created_at`, `created_by`) from the update payload — defense in depth on top of the immutability trigger.
-- Emit one `app_events` row via `recordEventBestEffort` with allow-listed metadata (§8). Metadata never contains names, emails, phones, addresses, notes. `actor_user_id = caller_user_id`.
+- **Error mapping (v5):** server functions catch Postgres SQLSTATE `23505` on `customers (workspace_id, contact_id) WHERE deleted_at is null` and map to typed `gate3.active_customer_already_exists`. Other unique violations re-raise.
+- Emit one `app_events` row via `recordEventBestEffort` with allow-listed metadata (§8). Metadata never contains names, emails, phones, addresses, notes. `actor_user_id = caller_user_id`, `workspace_id = loaded_row.workspace_id`.
 
 ### 7.1 Phone normalizer (server-side, TR-aware)
 
