@@ -9,10 +9,13 @@
 revoke all on public.app_events from anon, authenticated;
 grant select on public.app_events to authenticated;
 
--- storage.objects: defensive explicit client-DML revoke. Service-role bypasses
--- RLS and remains the only writer; this just makes the client posture explicit
--- and adds a belt-and-suspenders guarantee against accidental future grants.
-revoke insert, update, delete on storage.objects from anon, authenticated;
+-- storage.objects: we intentionally do NOT run
+--   `revoke insert, update, delete on storage.objects from anon, authenticated;`
+-- here. The migration role does not own storage.objects in managed Supabase
+-- (would fail with 42501). The client-DML-denied posture is proved by
+-- Gate 2 tests T68 (policy inventory: no INSERT/UPDATE/DELETE policies for
+-- Gate 2 buckets) and T70 (real anon/authenticated upload/update/remove
+-- attempts fail) instead of ownership-bound DDL.
 
 -- storage_upload_intents: NO client access at all in Gate 2.
 revoke all on public.storage_upload_intents from anon, authenticated;
