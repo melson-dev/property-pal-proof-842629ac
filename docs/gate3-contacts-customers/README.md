@@ -269,9 +269,10 @@ On `customers`:
 ## 5. Soft-delete / trash approach
 
 - `deleted_at`, `deleted_by`, `purge_after` on both tables; semantics in §4.3.
-- **All trash/restore goes through server functions** (`contact.trash`, `contact.restore`, `customer.trash`, `customer.restore`). The triggers in §4.3 make direct authenticated UPDATEs impossible (no UPDATE policy + state guard).
-- Server functions enforce role ≥ admin, set `deleted_at = now()`, `deleted_by = auth.uid()`, `purge_after = now() + interval '30 days'`, and call `recordEventBestEffort`.
-- **Trashing a contact is blocked if any active customer references it.** Trigger raises; server fn surfaces a typed error to the client. No auto-cascade.
+- **All trash/restore goes through server functions** (`contact.trash`, `contact.restore`, `customer.trash`, `customer.restore`). The triggers in §4.3 make direct authenticated UPDATEs impossible (no UPDATE policy + service-context guard).
+- Server functions enforce role ≥ admin via workspace-role helpers (platform-admin status alone is not sufficient), and explicitly set on the payload: `deleted_at = now()`, `deleted_by = <caller_user_id>`, `updated_by = <caller_user_id>`, `purge_after = now() + interval '30 days'`. Trigger `*_validate_actor_fields_biud` enforces non-NULL `deleted_by` on trash.
+- Restore server functions explicitly set on the payload: `deleted_at = null`, `deleted_by = null`, `purge_after = null`, `updated_by = <caller_user_id>`. Trigger `customers_validate_restore_uniqueness_bu` raises `gate3.active_customer_already_exists` if another active customer for the same `(workspace_id, contact_id)` exists.
+- **Trashing a contact is blocked if any active customer references it.** Trigger raises `gate3.contact_has_active_customer`; server fn surfaces the typed error. No auto-cascade. Locking order (contact → customers ordered by id) is the same as `customers_validate_contact_workspace_biud` to prevent deadlock with concurrent customer create.
 - No hard delete in Gate 3. Future workflow is referenced in `docs/gate1-future-deletion-workflow.md`.
 
 ---
