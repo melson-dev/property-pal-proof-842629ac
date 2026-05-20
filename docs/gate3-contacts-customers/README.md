@@ -823,16 +823,16 @@ No open questions remain. Plan is ready for Codex final review before SQL.
 
 ---
 
-**Next step:** Codex final review of v5. After sign-off, Gate 3 will be split into:
+**Next step:** Codex final review of v6. After sign-off, Gate 3 will be split into:
 - 3A — extensions (`citext`, `pg_trgm` in `extensions`) + enums (`contact_kind`, `customer_status`, `customer_source`, `trash_reason`) + tables + indexes
-- 3B — triggers (display_name, immutability, timestamps, actor-field validation, integrity with `FOR UPDATE` lock, trash-state-guard via `_internal_is_service_context()`, trash-block-with-active-customer, restore-uniqueness, **active-row invariant (v5)**, search) + `private._internal_is_service_context()` helper
+- 3B — triggers (display_name, immutability, timestamps, actor-field validation, integrity with `FOR UPDATE` lock, trash-state-guard via `_internal_is_service_context()`, trash-block-with-active-customer, restore-uniqueness, active-row invariant, search) + `private._internal_is_service_context()` helper
 - 3C — RLS policies + read-only grants
-- 3D — `app_events` CHECK migration (named drop/recreate with drift assertion) + server functions (`contact.create/update/trash/restore`, `customer.create/update/changeStatus/assign/trash/restore`) implementing the **§7.3 loaded-row authorization spec**, explicit actor-field payloads, platform-admin isolation, and 23505 → typed-error mapping
-- 3E — runtime test suite G3-T1..T95
+- 3D — `app_events` CHECK migration (named drop/recreate with drift assertion) + **transactional RPCs** (`private._internal_gate3_*` + `public.server_gate3_*` per §7.4, with `SECURITY DEFINER`, `search_path = ''`, `REVOKE ALL ... GRANT EXECUTE TO service_role`) implementing §7.3 loaded-row authorization + actor-field payloads + platform-admin isolation + 23505 → typed-error mapping. TanStack server functions become thin RPC callers.
+- 3E — runtime test suite G3-T1..T101 (includes static AST scan T99 and real-DB concurrency T98)
 
 ---
 
-## Gate 3 v5 final summary
+## Gate 3 v6 final summary
 
 ### Final tables
 - `public.contacts`
