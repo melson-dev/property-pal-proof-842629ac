@@ -131,7 +131,7 @@ Constraints:
 Indexes:
 - `(workspace_id, status) WHERE deleted_at is null`
 - `(workspace_id, assigned_to) WHERE deleted_at is null`
-- `(workspace_id, last_activity_at desc) WHERE deleted_at is null`
+- ~~`(workspace_id, last_activity_at desc) WHERE deleted_at is null`~~ — deferred with `last_activity_at`
 - `(workspace_id, deleted_at)` for trash listing
 - `(contact_id)` for reverse lookup
 
