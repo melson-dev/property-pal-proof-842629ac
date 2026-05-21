@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AuthenticatedCustomersIndexRouteImport } from './routes/_authenticated.customers.index'
 import { Route as AuthenticatedContactsIndexRouteImport } from './routes/_authenticated.contacts.index'
 import { Route as AuthenticatedContactsContactIdRouteImport } from './routes/_authenticated.contacts.$contactId'
 import { Route as ApiPublicCronCleanupTempUploadsRouteImport } from './routes/api/public/cron/cleanup-temp-uploads'
@@ -24,6 +25,12 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthenticatedCustomersIndexRoute =
+  AuthenticatedCustomersIndexRouteImport.update({
+    id: '/customers/',
+    path: '/customers/',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
 const AuthenticatedContactsIndexRoute =
   AuthenticatedContactsIndexRouteImport.update({
     id: '/contacts/',
@@ -47,12 +54,14 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/contacts/$contactId': typeof AuthenticatedContactsContactIdRoute
   '/contacts/': typeof AuthenticatedContactsIndexRoute
+  '/customers/': typeof AuthenticatedCustomersIndexRoute
   '/api/public/cron/cleanup-temp-uploads': typeof ApiPublicCronCleanupTempUploadsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/contacts/$contactId': typeof AuthenticatedContactsContactIdRoute
   '/contacts': typeof AuthenticatedContactsIndexRoute
+  '/customers': typeof AuthenticatedCustomersIndexRoute
   '/api/public/cron/cleanup-temp-uploads': typeof ApiPublicCronCleanupTempUploadsRoute
 }
 export interface FileRoutesById {
@@ -61,6 +70,7 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteWithChildren
   '/_authenticated/contacts/$contactId': typeof AuthenticatedContactsContactIdRoute
   '/_authenticated/contacts/': typeof AuthenticatedContactsIndexRoute
+  '/_authenticated/customers/': typeof AuthenticatedCustomersIndexRoute
   '/api/public/cron/cleanup-temp-uploads': typeof ApiPublicCronCleanupTempUploadsRoute
 }
 export interface FileRouteTypes {
@@ -69,12 +79,14 @@ export interface FileRouteTypes {
     | '/'
     | '/contacts/$contactId'
     | '/contacts/'
+    | '/customers/'
     | '/api/public/cron/cleanup-temp-uploads'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/contacts/$contactId'
     | '/contacts'
+    | '/customers'
     | '/api/public/cron/cleanup-temp-uploads'
   id:
     | '__root__'
@@ -82,6 +94,7 @@ export interface FileRouteTypes {
     | '/_authenticated'
     | '/_authenticated/contacts/$contactId'
     | '/_authenticated/contacts/'
+    | '/_authenticated/customers/'
     | '/api/public/cron/cleanup-temp-uploads'
   fileRoutesById: FileRoutesById
 }
@@ -106,6 +119,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_authenticated/customers/': {
+      id: '/_authenticated/customers/'
+      path: '/customers'
+      fullPath: '/customers/'
+      preLoaderRoute: typeof AuthenticatedCustomersIndexRouteImport
+      parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/contacts/': {
       id: '/_authenticated/contacts/'
@@ -134,11 +154,13 @@ declare module '@tanstack/react-router' {
 interface AuthenticatedRouteChildren {
   AuthenticatedContactsContactIdRoute: typeof AuthenticatedContactsContactIdRoute
   AuthenticatedContactsIndexRoute: typeof AuthenticatedContactsIndexRoute
+  AuthenticatedCustomersIndexRoute: typeof AuthenticatedCustomersIndexRoute
 }
 
 const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedContactsContactIdRoute: AuthenticatedContactsContactIdRoute,
   AuthenticatedContactsIndexRoute: AuthenticatedContactsIndexRoute,
+  AuthenticatedCustomersIndexRoute: AuthenticatedCustomersIndexRoute,
 }
 
 const AuthenticatedRouteWithChildren = AuthenticatedRoute._addFileChildren(
