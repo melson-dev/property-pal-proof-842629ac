@@ -237,6 +237,21 @@ assertions).
   Also asserts the `customers_validate_contact_workspace_*` triggers did not
   fire (e.g. by counting `pg_stat_user_functions` calls before/after).
 
+- **G3-T109 — Trash RPCs reject NULL `_reason` with typed error.**
+  - **T109a** `server_gate3_contact_trash(actor, contact_id, NULL)` raises
+    `gate3.reason_required` (SQLSTATE `P0001`, message text `gate3.reason_required`).
+    The contact row is unchanged (`deleted_at` still NULL, no `app_events`
+    `contact.trashed` row written).
+  - **T109b** `server_gate3_customer_trash(actor, customer_id, NULL)` raises
+    `gate3.reason_required` likewise. Customer row unchanged; no
+    `customer.trashed` event recorded.
+  - **T109c** The guard fires BEFORE the `FOR UPDATE` row load — assert no
+    `RowExclusiveLock` was acquired on the target row (snapshot `pg_locks`
+    in a sibling session). Confirms the typed-error path is stable and does
+    NOT rely on a downstream `23502` NOT NULL violation.
+
+
+
 ## Fixtures bootstrap
 
 Fixtures use **service-role** to seed contacts/customers (bypasses RLS but still goes through triggers). All test-only inserts:
