@@ -76,15 +76,21 @@ describe('Gate 3F — UI never writes app_events', () => {
   }
 });
 
-describe('Gate 3F — UI never sets display_name in payload', () => {
+describe('Gate 3F — UI never sets display_name in mutation payload', () => {
   for (const f of UI_FILES) {
-    it(`${path.relative(ROOT, f)}: no display_name assignment`, () => {
-      // Allow read-only references (e.g. r.display_name, label). Forbid object-literal keys.
+    it(`${path.relative(ROOT, f)}: no display_name value assignment`, () => {
+      // Forbid object-literal assignments like `display_name: someExpr` where the
+      // value is NOT a TypeScript primitive type (string/null/undefined/etc).
+      // This still allows TS type declarations like `display_name: string`.
       const s = strip(read(f));
-      expect(s).not.toMatch(/[{,]\s*display_name\s*:/);
+      const bad = s.match(
+        /[{,]\s*display_name\s*:\s*(?!(?:string|number|boolean|null|undefined|unknown|any)\b)[^,}\n]+/g,
+      );
+      expect(bad ?? []).toEqual([]);
     });
   }
 });
+
 
 describe('Gate 3F — UI never references contacts.notes', () => {
   for (const f of UI_FILES) {
