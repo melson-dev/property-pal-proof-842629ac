@@ -53,6 +53,149 @@ export type Database = {
         }
         Relationships: []
       }
+      contacts: {
+        Row: {
+          company_name: string | null
+          created_at: string
+          created_by: string
+          deleted_at: string | null
+          deleted_by: string | null
+          display_name: string
+          first_name: string | null
+          id: string
+          kind: Database["public"]["Enums"]["contact_kind"]
+          last_name: string | null
+          primary_email: string | null
+          primary_phone_e164: string | null
+          primary_phone_raw: string | null
+          purge_after: string | null
+          search_normalized: string | null
+          search_tsv: unknown
+          updated_at: string
+          updated_by: string
+          workspace_id: string
+        }
+        Insert: {
+          company_name?: string | null
+          created_at?: string
+          created_by: string
+          deleted_at?: string | null
+          deleted_by?: string | null
+          display_name: string
+          first_name?: string | null
+          id?: string
+          kind?: Database["public"]["Enums"]["contact_kind"]
+          last_name?: string | null
+          primary_email?: string | null
+          primary_phone_e164?: string | null
+          primary_phone_raw?: string | null
+          purge_after?: string | null
+          search_normalized?: string | null
+          search_tsv?: unknown
+          updated_at?: string
+          updated_by: string
+          workspace_id: string
+        }
+        Update: {
+          company_name?: string | null
+          created_at?: string
+          created_by?: string
+          deleted_at?: string | null
+          deleted_by?: string | null
+          display_name?: string
+          first_name?: string | null
+          id?: string
+          kind?: Database["public"]["Enums"]["contact_kind"]
+          last_name?: string | null
+          primary_email?: string | null
+          primary_phone_e164?: string | null
+          primary_phone_raw?: string | null
+          purge_after?: string | null
+          search_normalized?: string | null
+          search_tsv?: unknown
+          updated_at?: string
+          updated_by?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "contacts_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      customers: {
+        Row: {
+          account_owner_user_id: string | null
+          assigned_to: string | null
+          channel: string | null
+          contact_id: string
+          created_at: string
+          created_by: string
+          deleted_at: string | null
+          deleted_by: string | null
+          id: string
+          purge_after: string | null
+          source: Database["public"]["Enums"]["customer_source"]
+          status: Database["public"]["Enums"]["customer_status"]
+          updated_at: string
+          updated_by: string
+          workspace_id: string
+        }
+        Insert: {
+          account_owner_user_id?: string | null
+          assigned_to?: string | null
+          channel?: string | null
+          contact_id: string
+          created_at?: string
+          created_by: string
+          deleted_at?: string | null
+          deleted_by?: string | null
+          id?: string
+          purge_after?: string | null
+          source?: Database["public"]["Enums"]["customer_source"]
+          status?: Database["public"]["Enums"]["customer_status"]
+          updated_at?: string
+          updated_by: string
+          workspace_id: string
+        }
+        Update: {
+          account_owner_user_id?: string | null
+          assigned_to?: string | null
+          channel?: string | null
+          contact_id?: string
+          created_at?: string
+          created_by?: string
+          deleted_at?: string | null
+          deleted_by?: string | null
+          id?: string
+          purge_after?: string | null
+          source?: Database["public"]["Enums"]["customer_source"]
+          status?: Database["public"]["Enums"]["customer_status"]
+          updated_at?: string
+          updated_by?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "customers_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "customers_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       platform_admin_audit: {
         Row: {
           action: Database["public"]["Enums"]["platform_admin_audit_action"]
@@ -301,9 +444,92 @@ export type Database = {
         }
         Returns: boolean
       }
+      server_gate3_contact_create: {
+        Args: { _actor_user_id: string; _payload: Json; _workspace_id: string }
+        Returns: Json
+      }
+      server_gate3_contact_restore: {
+        Args: { _actor_user_id: string; _contact_id: string }
+        Returns: Json
+      }
+      server_gate3_contact_trash: {
+        Args: {
+          _actor_user_id: string
+          _contact_id: string
+          _reason: Database["public"]["Enums"]["trash_reason"]
+        }
+        Returns: Json
+      }
+      server_gate3_contact_update: {
+        Args: { _actor_user_id: string; _contact_id: string; _payload: Json }
+        Returns: Json
+      }
+      server_gate3_customer_assign: {
+        Args: {
+          _actor_user_id: string
+          _assigned_to: string
+          _customer_id: string
+        }
+        Returns: Json
+      }
+      server_gate3_customer_change_status: {
+        Args: {
+          _actor_user_id: string
+          _customer_id: string
+          _to_status: Database["public"]["Enums"]["customer_status"]
+        }
+        Returns: Json
+      }
+      server_gate3_customer_create: {
+        Args: { _actor_user_id: string; _contact_id: string; _payload: Json }
+        Returns: Json
+      }
+      server_gate3_customer_restore: {
+        Args: { _actor_user_id: string; _customer_id: string }
+        Returns: Json
+      }
+      server_gate3_customer_trash: {
+        Args: {
+          _actor_user_id: string
+          _customer_id: string
+          _reason: Database["public"]["Enums"]["trash_reason"]
+        }
+        Returns: Json
+      }
+      server_gate3_customer_update: {
+        Args: { _actor_user_id: string; _customer_id: string; _payload: Json }
+        Returns: Json
+      }
     }
     Enums: {
+      contact_kind: "person" | "company"
+      customer_source:
+        | "unknown"
+        | "manual"
+        | "website_form"
+        | "referral"
+        | "phone_inbound"
+        | "walk_in"
+        | "import"
+        | "marketplace"
+        | "social_media"
+        | "partner"
+      customer_status:
+        | "lead_new"
+        | "contacted"
+        | "qualified"
+        | "proposal"
+        | "negotiation"
+        | "won"
+        | "lost"
+        | "inactive"
       platform_admin_audit_action: "granted" | "revoked" | "seeded"
+      trash_reason:
+        | "user_request"
+        | "duplicate"
+        | "mistake"
+        | "not_relevant"
+        | "other"
       workspace_role: "viewer" | "agent" | "admin" | "owner"
     }
     CompositeTypes: {
@@ -432,7 +658,37 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
+      contact_kind: ["person", "company"],
+      customer_source: [
+        "unknown",
+        "manual",
+        "website_form",
+        "referral",
+        "phone_inbound",
+        "walk_in",
+        "import",
+        "marketplace",
+        "social_media",
+        "partner",
+      ],
+      customer_status: [
+        "lead_new",
+        "contacted",
+        "qualified",
+        "proposal",
+        "negotiation",
+        "won",
+        "lost",
+        "inactive",
+      ],
       platform_admin_audit_action: ["granted", "revoked", "seeded"],
+      trash_reason: [
+        "user_request",
+        "duplicate",
+        "mistake",
+        "not_relevant",
+        "other",
+      ],
       workspace_role: ["viewer", "agent", "admin", "owner"],
     },
   },
