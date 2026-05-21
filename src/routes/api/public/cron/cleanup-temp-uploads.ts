@@ -6,6 +6,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const Route = createFileRoute('/api/public/cron/cleanup-temp-uploads')({
+  component: () => null,
   server: {
     handlers: {
       POST: async ({ request }) => {
