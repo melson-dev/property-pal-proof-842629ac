@@ -16,38 +16,41 @@ import { z } from 'zod';
 
 // ---------- shared enums (string literals, no PII) ----------
 
+// IMPORTANT: these enums MUST match the dev-applied Postgres enums.
+// Source of truth: supabase/migrations/0020_gate3_extensions_enums.sql.
+// Gate 3E runtime tests verified the values below match the live DB.
 export const TrashReason = z.enum([
-  'merge',
+  'user_request',
   'duplicate',
-  'spam',
-  'gdpr',
+  'mistake',
+  'not_relevant',
   'other',
 ]);
 export type TrashReason = z.infer<typeof TrashReason>;
 
 export const CustomerStatus = z.enum([
   'lead_new',
-  'lead_qualified',
-  'opportunity',
+  'contacted',
+  'qualified',
   'proposal',
+  'negotiation',
   'won',
   'lost',
-  'archived',
+  'inactive',
 ]);
 export type CustomerStatus = z.infer<typeof CustomerStatus>;
 
 export const CustomerSource = z.enum([
   'unknown',
-  'walk_in',
+  'manual',
+  'website_form',
   'referral',
-  'website',
-  'instagram',
-  'facebook',
-  'whatsapp',
-  'phone',
-  'email',
-  'portal',
-  'other',
+  'phone_inbound',
+  'walk_in',
+  'import',
+  'marketplace',
+  'social_media',
+  'partner',
 ]);
 export type CustomerSource = z.infer<typeof CustomerSource>;
 
