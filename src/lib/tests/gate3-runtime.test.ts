@@ -271,7 +271,7 @@ describe('Gate 3E C — Happy paths (all 10 mutations)', () => {
       .eq('id', cid)
       .single();
     const r = data as { status: string; channel: string; assigned_to: string; deleted_at: string | null };
-    expect(r.status).toBe('lead_qualified');
+    expect(r.status).toBe('qualified');
     expect(r.channel).toBe('g3e_channel');
     expect(r.assigned_to).toBe(F.agent.userId);
     expect(r.deleted_at).toBeNull();
