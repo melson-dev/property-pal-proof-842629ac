@@ -28,6 +28,7 @@ Stable error codes raised via `RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='g
 | `gate3.workspace_id_mismatch` | Caller-supplied workspace_id ≠ loaded-row workspace |
 | `gate3.workspace_id_required` | Required (create only) |
 | `gate3.actor_field_required` | `_actor_user_id` NULL or actor-field invariant |
+| `gate3.reason_required` | Trash RPC called with NULL `_reason` |
 | `gate3.contact_not_found` | Referenced contact missing |
 | `gate3.contact_is_trashed` | Referenced contact is trashed |
 | `gate3.contact_workspace_mismatch` | Customer.workspace ≠ contact.workspace |
