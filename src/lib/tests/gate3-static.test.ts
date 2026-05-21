@@ -32,7 +32,7 @@ describe('Gate 3D — *.functions.ts import boundary', () => {
     });
 
     it(`${f}: no \`export * from\` and no re-export from *.server`, () => {
-      const src = read(f);
+      const src = stripComments(read(f));
       expect(src).not.toMatch(/export\s+\*\s+from/);
       expect(src).not.toMatch(/export\s+\{[^}]+\}\s+from\s+['"][^'"]*\.server['"]/);
     });
