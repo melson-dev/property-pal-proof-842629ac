@@ -105,7 +105,7 @@ async function callRpc(
   for (const [k, v] of Object.entries(args)) {
     if (v !== undefined) cleaned[k] = v;
   }
-  const { data, error } = await supabaseAdmin.rpc(rpc, cleaned as never);
+  const { data, error } = await supabaseAdmin.rpc(rpc as never, cleaned as never);
   if (error) {
     const api = mapGate3Error(error);
     logGate3Error({
