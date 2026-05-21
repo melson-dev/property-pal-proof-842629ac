@@ -8,7 +8,20 @@ export type EventType =
   | 'storage.signed_url_issued'
   | 'storage.upload_validated'
   | 'storage.delete'
-  | 'storage.cleanup_temp';
+  | 'storage.cleanup_temp'
+  // Gate 3 — Contacts & Customers. Metadata allow-lists are PII-safe by design.
+  // changed_fields is reserved as field-names-only (string[]); contacts.server.ts
+  // and customers.server.ts apply the per-field-name filter before insert.
+  | 'contact.created'
+  | 'contact.updated'
+  | 'contact.trashed'
+  | 'contact.restored'
+  | 'customer.created'
+  | 'customer.updated'
+  | 'customer.status_changed'
+  | 'customer.assigned'
+  | 'customer.trashed'
+  | 'customer.restored';
 
 const METADATA_ALLOWLIST: Record<EventType, ReadonlyArray<string>> = {
   'storage.upload_init': ['bucket_id', 'object_key', 'expected_mime', 'expected_size_bytes'],
@@ -16,6 +29,19 @@ const METADATA_ALLOWLIST: Record<EventType, ReadonlyArray<string>> = {
   'storage.upload_validated': ['bucket_id', 'object_key', 'size', 'mime'],
   'storage.delete': ['bucket_id', 'object_key'],
   'storage.cleanup_temp': ['deleted_objects', 'expired_intents', 'validated_reaped'],
+  // Gate 3 events — keys come from the RPC DTO. The allow-list filter drops any
+  // unknown key, and the contacts/customers server modules sanitize the values
+  // (changed_fields = field names only; assignment = uuid-or-null only).
+  'contact.created': ['kind'],
+  'contact.updated': ['changed_fields'],
+  'contact.trashed': ['reason'],
+  'contact.restored': [],
+  'customer.created': [],
+  'customer.updated': ['changed_fields'],
+  'customer.status_changed': ['from', 'to'],
+  'customer.assigned': ['assigned_to_present'],
+  'customer.trashed': ['reason'],
+  'customer.restored': [],
 };
 
 export type RecordEventArgs = {
