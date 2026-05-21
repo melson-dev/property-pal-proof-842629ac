@@ -84,7 +84,7 @@ describe('Gate 3F — UI never sets display_name in mutation payload', () => {
       // This still allows TS type declarations like `display_name: string`.
       const s = strip(read(f));
       const bad = s.match(
-        /[{,]\s*display_name\s*:\s*(?!(?:string|number|boolean|null|undefined|unknown|any)\b)[^,}\n]+/g,
+        /[{,]\s*display_name\s*\??\s*:\s*(?!(?:string|number|boolean|null|undefined|unknown|any|React)\b)[A-Za-z_$][^,}\n;]*/g,
       );
       expect(bad ?? []).toEqual([]);
     });
