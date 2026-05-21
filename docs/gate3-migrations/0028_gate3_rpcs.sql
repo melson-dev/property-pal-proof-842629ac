@@ -430,6 +430,7 @@ as $$
 declare v_loaded public.customers;
 begin
   if _actor_user_id is null then raise exception 'gate3.actor_field_required' using errcode='P0001'; end if;
+  if _reason is null then raise exception 'gate3.reason_required' using errcode='P0001'; end if;
   -- Lock customer only. The customers_validate_contact_workspace trigger is
   -- NOT bound to non-restore UPDATEs, so this path takes no contact lock and
   -- cannot deadlock with concurrent contact.trash (which locks contact then
