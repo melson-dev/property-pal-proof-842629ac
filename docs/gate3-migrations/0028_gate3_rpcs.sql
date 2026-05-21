@@ -160,6 +160,7 @@ as $$
 declare v_loaded public.contacts;
 begin
   if _actor_user_id is null then raise exception 'gate3.actor_field_required' using errcode='P0001'; end if;
+  if _reason is null then raise exception 'gate3.reason_required' using errcode='P0001'; end if;
   -- Lock order: contact first; the block-trash trigger then locks referenced
   -- customers in id ASC order.
   select * into v_loaded from public.contacts where id = _contact_id for update;
