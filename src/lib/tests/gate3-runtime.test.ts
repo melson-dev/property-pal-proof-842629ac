@@ -100,6 +100,15 @@ async function expectGate3<T>(p: Promise<T>, expectedCode: string): Promise<Gate
   return g;
 }
 
+async function expectGate3Any<T>(p: Promise<T>, expectedCodes: string[]): Promise<Gate3ApiError> {
+  let err: unknown;
+  try { await p; } catch (e) { err = e; }
+  expect(err, 'expected Gate3ApiError').toBeInstanceOf(Gate3ApiError);
+  const g = err as Gate3ApiError;
+  expect(expectedCodes, `got ${g.code}`).toContain(g.code);
+  return g;
+}
+
 // =========================================================================
 // A. RPC grants / service-role-only
 // =========================================================================
