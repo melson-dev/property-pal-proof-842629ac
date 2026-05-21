@@ -253,7 +253,7 @@ public.server_gate3_customer_trash(
 
 **Mutates:** trash fields set per §7.2 of the Gate 3 plan (`deleted_at = now()`, `deleted_by = _actor_user_id`, `purge_after = now() + interval '30 days'`, `updated_by = _actor_user_id`).
 
-**Errors:** `row_not_found`, `row_already_trashed`, `forbidden`.
+**Errors:** `actor_field_required`, `reason_required`, `row_not_found`, `row_already_trashed`, `forbidden`.
 
 **DTO:** `{row_id, workspace_id, 'customer.trashed', {"reason": _reason}}`.
 
