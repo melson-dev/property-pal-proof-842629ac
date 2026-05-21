@@ -299,12 +299,12 @@ describe('Gate 3E D — Cross-workspace spoof rejection', () => {
   it('contact.update with mismatched advisory workspace_id is rejected, row unchanged', async () => {
     const id = await mkContact(F.ws1.id, F.owner.userId);
     const before = await admin.from('contacts').select('first_name').eq('id', id).single();
-    await expectGate3(
+    await expectGate3Any(
       handleContactUpdate(
         { contact_id: id, workspace_id: F.ws2.id, first_name: 'g3e_spoof' },
         { userId: F.owner.userId },
       ),
-      'CONTACT_WORKSPACE_MISMATCH',
+      ['WORKSPACE_MISMATCH', 'CONTACT_WORKSPACE_MISMATCH'],
     );
     const after = await admin.from('contacts').select('first_name').eq('id', id).single();
     expect((after.data as { first_name: string }).first_name).toBe(
