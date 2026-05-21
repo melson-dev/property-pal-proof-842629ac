@@ -1,17 +1,14 @@
-import { createFileRoute, useNavigate, redirect } from '@tanstack/react-router';
-import { useState, type FormEvent } from 'react';
+import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { useEffect, useState, type FormEvent } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 export const Route = createFileRoute('/login')({
-  beforeLoad: async () => {
-    const { data } = await supabase.auth.getSession();
-    if (data.session) {
-      throw redirect({ to: '/contacts' });
-    }
-  },
+  // No SSR beforeLoad: session lives in localStorage and is not visible
+  // during prerender. Client-side effect handles the "already signed in"
+  // redirect below.
   component: LoginPage,
 });
 
@@ -21,6 +18,14 @@ function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    void supabase.auth.getSession().then(({ data }) => {
+      if (data.session) {
+        navigate({ to: '/contacts' });
+      }
+    });
+  }, [navigate]);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -33,12 +38,20 @@ function LoginPage() {
       });
       if (authError) {
         setError('Invalid email or password.');
+        setSubmitting(false);
         return;
       }
-      navigate({ to: '/contacts' });
+      // Confirm session is established before navigating so the
+      // authenticated layout's client gate sees it on first paint.
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData.session) {
+        setError('Could not establish session. Please try again.');
+        setSubmitting(false);
+        return;
+      }
+      await navigate({ to: '/contacts' });
     } catch {
       setError('Unable to sign in. Please try again.');
-    } finally {
       setSubmitting(false);
     }
   };

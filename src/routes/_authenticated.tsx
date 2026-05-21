@@ -1,29 +1,66 @@
-import { createFileRoute, Link, Outlet, redirect, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, Link, Outlet, useNavigate } from '@tanstack/react-router';
+import { useEffect, useState } from 'react';
 import { Toaster } from '@/components/ui/sonner';
 import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { t } from '@/lib/i18n/crm';
 
 export const Route = createFileRoute('/_authenticated')({
-  beforeLoad: async ({ location }) => {
-    const { data } = await supabase.auth.getSession();
-    if (!data.session) {
-      throw redirect({
-        to: '/login',
-        search: { redirect: location.href },
-      });
-    }
-  },
+  // No SSR beforeLoad guard: Supabase session lives in localStorage and is
+  // unavailable during server prerender, which causes a spurious redirect
+  // to /login. Real authorization is enforced by RLS + server functions.
+  // This layout only provides a client-side UX gate below.
   component: AuthenticatedLayout,
 });
 
+type AuthState = 'checking' | 'authed' | 'unauthed';
+
 function AuthenticatedLayout() {
   const navigate = useNavigate();
+  const [state, setState] = useState<AuthState>('checking');
+
+  useEffect(() => {
+    let active = true;
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      if (data.session) {
+        setState('authed');
+      } else {
+        setState('unauthed');
+        navigate({ to: '/login' });
+      }
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      if (session) {
+        setState('authed');
+      } else {
+        setState('unauthed');
+        navigate({ to: '/login' });
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [navigate]);
 
   const handleSignOut = async () => {
     await supabase.auth.signOut();
     navigate({ to: '/login' });
   };
+
+  if (state !== 'authed') {
+    return (
+      <div className="min-h-screen bg-background text-foreground flex items-center justify-center">
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background text-foreground">
