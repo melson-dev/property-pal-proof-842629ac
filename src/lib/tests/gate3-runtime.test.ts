@@ -237,7 +237,7 @@ describe('Gate 3E C — Happy paths (all 10 mutations)', () => {
   it('customer lifecycle: create/update/changeStatus/assign/trash/restore', async () => {
     const contactId = await mkContact(F.ws1.id, F.owner.userId);
     const cust = await handleCustomerCreate(
-      { contact_id: contactId, status: 'lead_new', source: 'website' },
+      { contact_id: contactId, status: 'lead_new', source: 'website_form' },
       { userId: F.owner.userId },
     );
     const cid = cust.row_id;
@@ -248,7 +248,7 @@ describe('Gate 3E C — Happy paths (all 10 mutations)', () => {
     );
 
     await handleCustomerChangeStatus(
-      { customer_id: cid, to_status: 'lead_qualified' },
+      { customer_id: cid, to_status: 'qualified' },
       { userId: F.owner.userId },
     );
 
@@ -319,7 +319,7 @@ describe('Gate 3E D — Cross-workspace spoof rejection', () => {
       { userId: F.owner.userId },
     );
     await expectGate3(
-      handleContactTrash({ contact_id: ws1ContactId, reason: 'spam' }, { userId: F.ownerB.userId }),
+      handleContactTrash({ contact_id: ws1ContactId, reason: 'not_relevant' }, { userId: F.ownerB.userId }),
       'FORBIDDEN',
     );
     await expectGate3(
@@ -341,7 +341,7 @@ describe('Gate 3E D — Cross-workspace spoof rejection', () => {
       'FORBIDDEN',
     );
     await expectGate3(
-      handleCustomerTrash({ customer_id: cust.row_id, reason: 'spam' }, { userId: F.ownerB.userId }),
+      handleCustomerTrash({ customer_id: cust.row_id, reason: 'not_relevant' }, { userId: F.ownerB.userId }),
       'FORBIDDEN',
     );
   });
@@ -396,7 +396,7 @@ describe('Gate 3E E — Platform-admin isolation', () => {
   it('platform-admin-only user cannot trash a contact via server function', async () => {
     const id = await mkContact(F.ws1.id, F.owner.userId);
     await expectGate3(
-      handleContactTrash({ contact_id: id, reason: 'spam' }, { userId: paId }),
+      handleContactTrash({ contact_id: id, reason: 'not_relevant' }, { userId: paId }),
       'FORBIDDEN',
     );
   });
@@ -404,7 +404,7 @@ describe('Gate 3E E — Platform-admin isolation', () => {
   it('platform-admin-only user cannot rpc(server_gate3_*) directly', async () => {
     const { error } = await paClient.rpc(
       'server_gate3_contact_trash' as never,
-      { _actor_user_id: paId, _contact_id: randomUUID(), _reason: 'spam' } as never,
+      { _actor_user_id: paId, _contact_id: randomUUID(), _reason: 'not_relevant' } as never,
     );
     expect(error).not.toBeNull();
   });
@@ -417,7 +417,7 @@ describe('Gate 3E E — Platform-admin isolation', () => {
 describe('Gate 3E F — Trash/restore invariants', () => {
   it('contact.trash sets deleted_at/deleted_by/purge_after; restore clears them', async () => {
     const id = await mkContact(F.ws1.id, F.owner.userId);
-    await handleContactTrash({ contact_id: id, reason: 'gdpr' }, { userId: F.adminP.userId });
+    await handleContactTrash({ contact_id: id, reason: 'user_request' }, { userId: F.adminP.userId });
     const { data: trashed } = await admin
       .from('contacts')
       .select('deleted_at, deleted_by, purge_after')
@@ -443,7 +443,7 @@ describe('Gate 3E F — Trash/restore invariants', () => {
   it('customer.trash sets deleted_at/deleted_by/purge_after; restore clears them', async () => {
     const contactId = await mkContact(F.ws1.id, F.owner.userId);
     const cust = await handleCustomerCreate({ contact_id: contactId }, { userId: F.owner.userId });
-    await handleCustomerTrash({ customer_id: cust.row_id, reason: 'merge' }, { userId: F.adminP.userId });
+    await handleCustomerTrash({ customer_id: cust.row_id, reason: 'duplicate' }, { userId: F.adminP.userId });
     const { data } = await admin
       .from('customers')
       .select('deleted_at, deleted_by, purge_after')
