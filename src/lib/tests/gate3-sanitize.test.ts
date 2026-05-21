@@ -138,7 +138,7 @@ describe('warn/error lines never include raw PII tokens', () => {
       },
       ctx,
     );
-    const lines = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
+    const lines = warnSpy.mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
     expect(lines).not.toContain('phone+90');
     expect(lines).not.toContain('secret');
     expect(lines).not.toContain('@example.com');
