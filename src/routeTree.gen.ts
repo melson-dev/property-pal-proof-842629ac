@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedContactsIndexRouteImport } from './routes/_authenticated.contacts.index'
+import { Route as AuthenticatedContactsContactIdRouteImport } from './routes/_authenticated.contacts.$contactId'
 import { Route as ApiPublicCronCleanupTempUploadsRouteImport } from './routes/api/public/cron/cleanup-temp-uploads'
 
 const AuthenticatedRoute = AuthenticatedRouteImport.update({
@@ -29,6 +30,12 @@ const AuthenticatedContactsIndexRoute =
     path: '/contacts/',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
+const AuthenticatedContactsContactIdRoute =
+  AuthenticatedContactsContactIdRouteImport.update({
+    id: '/contacts/$contactId',
+    path: '/contacts/$contactId',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
 const ApiPublicCronCleanupTempUploadsRoute =
   ApiPublicCronCleanupTempUploadsRouteImport.update({
     id: '/api/public/cron/cleanup-temp-uploads',
@@ -38,11 +45,13 @@ const ApiPublicCronCleanupTempUploadsRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/contacts/$contactId': typeof AuthenticatedContactsContactIdRoute
   '/contacts/': typeof AuthenticatedContactsIndexRoute
   '/api/public/cron/cleanup-temp-uploads': typeof ApiPublicCronCleanupTempUploadsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/contacts/$contactId': typeof AuthenticatedContactsContactIdRoute
   '/contacts': typeof AuthenticatedContactsIndexRoute
   '/api/public/cron/cleanup-temp-uploads': typeof ApiPublicCronCleanupTempUploadsRoute
 }
@@ -50,18 +59,28 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/_authenticated': typeof AuthenticatedRouteWithChildren
+  '/_authenticated/contacts/$contactId': typeof AuthenticatedContactsContactIdRoute
   '/_authenticated/contacts/': typeof AuthenticatedContactsIndexRoute
   '/api/public/cron/cleanup-temp-uploads': typeof ApiPublicCronCleanupTempUploadsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/contacts/' | '/api/public/cron/cleanup-temp-uploads'
+  fullPaths:
+    | '/'
+    | '/contacts/$contactId'
+    | '/contacts/'
+    | '/api/public/cron/cleanup-temp-uploads'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/contacts' | '/api/public/cron/cleanup-temp-uploads'
+  to:
+    | '/'
+    | '/contacts/$contactId'
+    | '/contacts'
+    | '/api/public/cron/cleanup-temp-uploads'
   id:
     | '__root__'
     | '/'
     | '/_authenticated'
+    | '/_authenticated/contacts/$contactId'
     | '/_authenticated/contacts/'
     | '/api/public/cron/cleanup-temp-uploads'
   fileRoutesById: FileRoutesById
@@ -95,6 +114,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedContactsIndexRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
+    '/_authenticated/contacts/$contactId': {
+      id: '/_authenticated/contacts/$contactId'
+      path: '/contacts/$contactId'
+      fullPath: '/contacts/$contactId'
+      preLoaderRoute: typeof AuthenticatedContactsContactIdRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
     '/api/public/cron/cleanup-temp-uploads': {
       id: '/api/public/cron/cleanup-temp-uploads'
       path: '/api/public/cron/cleanup-temp-uploads'
@@ -106,10 +132,12 @@ declare module '@tanstack/react-router' {
 }
 
 interface AuthenticatedRouteChildren {
+  AuthenticatedContactsContactIdRoute: typeof AuthenticatedContactsContactIdRoute
   AuthenticatedContactsIndexRoute: typeof AuthenticatedContactsIndexRoute
 }
 
 const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
+  AuthenticatedContactsContactIdRoute: AuthenticatedContactsContactIdRoute,
   AuthenticatedContactsIndexRoute: AuthenticatedContactsIndexRoute,
 }
 
