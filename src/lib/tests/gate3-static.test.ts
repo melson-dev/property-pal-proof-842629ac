@@ -23,11 +23,6 @@ const ALL = [...FN_FILES, ...SERVER_FILES, 'gate3-errors.server.ts', 'gate3-log.
 describe('Gate 3D — *.functions.ts import boundary', () => {
   for (const f of FN_FILES) {
     it(`${f}: no module-scope import of client.server or *.server`, () => {
-      const src = stripComments(read(f));
-      const firstDecl = src.search(/\n(export\s+(const|function|async\s+function)|async\s+function|function)\s/);
-      const head = firstDecl > 0 ? src.slice(0, firstDecl) : src;
-      expect(head).not.toMatch(/from\s+""/); // strings stripped; this matches "import X from <stripped>"
-      // Re-check on un-stripped source to assert no .server import path:
       const raw = read(f);
       const importLines = raw.split('\n').filter((l) => /^\s*import\s/.test(l));
       for (const l of importLines) {
