@@ -59,8 +59,8 @@ export function CustomersList() {
         .limit(200);
       query =
         tab === 'active' ? query.is('deleted_at', null) : query.not('deleted_at', 'is', null);
-      if (status !== ALL) query = query.eq('status', status);
-      if (source !== ALL) query = query.eq('source', source);
+      if (status !== ALL) query = query.eq('status', status as never);
+      if (source !== ALL) query = query.eq('source', source as never);
       const { data, error } = await query;
       if (error) throw error;
       return (data ?? []) as unknown as Row[];
