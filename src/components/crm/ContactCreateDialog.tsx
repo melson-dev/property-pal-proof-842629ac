@@ -35,7 +35,7 @@ export function ContactCreateDialog({ workspaceId }: Props) {
   const qc = useQueryClient();
   const fn = useServerFn(contactCreate);
   const m = useMutation({
-    mutationFn: (data: Parameters<typeof fn>[0]['data']) => fn({ data }),
+    mutationFn: (data: ContactCreateInput) => fn({ data }),
     onSuccess: (result) => {
       const ok = handleApiResult(result);
       if (!ok) return;
