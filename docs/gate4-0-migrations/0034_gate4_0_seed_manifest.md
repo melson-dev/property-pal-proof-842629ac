@@ -57,8 +57,15 @@ The seed admin RPC (introduced in the seed PR, not in Gate 4-0) MUST:
 5. **Idempotent**: a second run with the same manifest yields zero row
    changes (asserted by test V-S2).
 6. **Atomic per manifest**: a single transaction per seed file.
-7. **Admin-only**: the seed RPC checks
-   `public.is_platform_admin(_actor_user_id)` before any DML.
+7. **Admin-only**: the seed RPC checks the approved Gate 1 private
+   platform-admin helper —
+   `private._internal_is_platform_admin(_actor_user_id)` — before any
+   DML. Do **not** introduce a new public admin-check wrapper for the
+   seed path; reuse the existing private helper directly inside the
+   SECURITY DEFINER RPC. (The public-facing
+   `public.current_user_is_platform_admin()` is for end-user-context
+   checks only and is not appropriate for an RPC that takes
+   `_actor_user_id` explicitly.)
 
 ---
 
