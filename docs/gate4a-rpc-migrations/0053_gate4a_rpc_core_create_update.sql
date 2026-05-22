@@ -12,7 +12,7 @@
 -- Loads the linked customer to derive workspace_id; asserts the actor is
 -- a member of that workspace; inserts customer_requests. Returns DTO.
 -- Status defaults to 'open' (resolved to active term).
-begin;
+-- (no inner BEGIN; consolidated migration owns the single outer txn)
 
 create or replace function private._internal_gate4a_request_create(
   _actor_user_id   uuid,
