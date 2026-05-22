@@ -58,10 +58,13 @@ CREATE TABLE public.customer_requests (
        AND (max_gross_sqm IS NULL OR max_gross_sqm >= 0))
 );
 
--- Foreign keys (no FK to auth.users by workspace convention)
+-- Foreign keys (no FK to auth.users by workspace convention).
+-- customer FK is explicitly ON DELETE RESTRICT (Postgres default) for
+-- reviewability: trashing/deleting a customer must not cascade-delete Talep;
+-- Talep retention is independent of customer hard-delete.
 ALTER TABLE public.customer_requests
   ADD CONSTRAINT customer_requests_customer_fk
-    FOREIGN KEY (customer_id) REFERENCES public.customers(id),
+    FOREIGN KEY (customer_id) REFERENCES public.customers(id) ON DELETE RESTRICT,
   ADD CONSTRAINT customer_requests_status_term_fk
     FOREIGN KEY (status_term_id) REFERENCES public.vocabulary_terms(id);
 

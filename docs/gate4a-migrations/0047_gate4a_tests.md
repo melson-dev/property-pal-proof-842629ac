@@ -115,12 +115,43 @@ Matrix run independently against each of:
 - **T-EVT-3** No `customer_request.*` event row contains any of: numeric budget, numeric sqm, area id/name/slug, feature_tag id/label/slug, vocabulary term id/label/slug for property_type/room_count/purpose/building_age_bucket/floor_preference, `currency_code`, `op_type`, customer/contact name, phone, email, or any free-text field.
 - **T-EVT-4** `customer_request.updated.metadata.changed_fields` contains column names only; no values.
 
-## DML lockdown (umbrella)
+## DML lockdown + grants (umbrella)
 
-- **T-DML-1** For each Gate 4A table (1 core + 9 join), `authenticated` cannot INSERT/UPDATE/DELETE. Enforced by 0043 REVOKE; verified per-table.
+- **T-DML-1** For each Gate 4A table (1 core + 9 join), `authenticated` cannot INSERT/UPDATE/DELETE. Enforced by 0043 REVOKE; verified per-table via `has_table_privilege('authenticated', '<table>', 'INSERT'|'UPDATE'|'DELETE')` returning false.
+- **T-GRT-1** `authenticated` HAS `SELECT` privilege on `public.customer_requests` and on all 9 join tables (`has_table_privilege('authenticated', '<table>', 'SELECT') = true`). Row visibility still gated by RLS; this asserts the explicit GRANT exists and does not rely on Supabase defaults.
+- **T-GRT-2** `anon` has NO `SELECT`/`INSERT`/`UPDATE`/`DELETE` privilege on any of the 10 Gate 4A tables (`has_table_privilege('anon', '<table>', '<priv>') = false` for every combination).
+
+## Pre-migration hardening (0040)
+
+- **T-PRE-1** With `vocabulary_terms_category_chk` absent, 0040 raises `gate4a.vocab_category_check_missing`.
+- **T-PRE-2** With two CHECKs both named `vocabulary_terms_category_chk` on `public.vocabulary_terms`, 0040 raises `gate4a.vocab_category_check_ambiguous`.
+- **T-PRE-3** With the CHECK present but missing any Gate 4-0 category (e.g. `floor_preference` dropped), 0040 raises `gate4a.vocab_category_check_drift`.
+- **T-PRE-4** With the CHECK already containing `customer_request_status`, 0040 raises `gate4a.vocab_category_check_drift` (no silent re-create).
+
+## customer_requests FK posture
+
+- **T-FK-1** `customer_requests_customer_fk` exists and `confdeltype = 'r'` in `pg_constraint` (ON DELETE RESTRICT, made explicit in 0041).
+
+## Trash / purge horizon
+
+- **T-PRG-1** RPC `_trash` sets `purge_after` to within ±5 seconds of `now() + interval '30 days'` (Gate 4A fixed horizon).
+- **T-PRG-2** RPC `_restore` sets `deleted_at`, `deleted_by`, AND `purge_after` all to NULL (all three trash fields cleared atomically).
+
+## app_events readiness (Gate 4A schema apply = schema-only)
+
+- **T-EVT-DEF-1** In the Gate 4A schema apply (0040–0043), `app_events.event_type` CHECK constraint is **unchanged**: it does NOT contain any `customer_request.*` value after apply.
+- **T-EVT-DEF-2** No row exists in `app_events` with `event_type LIKE 'customer_request.%'` after Gate 4A schema apply (no emitter exists yet; emission is blocked until the CHECK migration + RPC implementation land).
+- **T-EVT-DEF-3** Attempting to insert any `customer_request.*` event row into `app_events` is rejected by the existing CHECK until the dedicated CHECK migration lands in Gate 4A RPC PR.
+
+## app_events post-CHECK-migration (run only in the future Gate 4A RPC PR)
+
+- **T-EVT-1** After the dedicated `app_events` CHECK migration, the constraint allow-list contains exactly the previous values plus the 9 `customer_request.*` types from 0045; no other additions, no removals.
+- **T-EVT-2** Every emitted `customer_request.*` row's `metadata` JSON contains ONLY keys from the §7.2 / 0045 allow-list for that event type.
+- **T-EVT-3** No `customer_request.*` event row contains any of: numeric budget, numeric sqm, area id/name/slug, feature_tag id/label/slug, vocabulary term id/label/slug for property_type/room_count/purpose/building_age_bucket/floor_preference, `currency_code`, `op_type`, customer/contact name, phone, email, or any free-text field.
+- **T-EVT-4** `customer_request.updated.metadata.changed_fields` contains column names only; no values.
 
 ## Linter / health
 
-- **T-LINT-1** `supabase--linter` reports no new findings introduced by 0040–0045 (pre-existing warnings excluded).
+- **T-LINT-1** `supabase--linter` reports no new findings introduced by 0040–0043 (pre-existing warnings excluded).
 - **T-LINT-2** No new `SECURITY DEFINER` function on a Gate 4A table is missing `SET search_path = ''`.
 - **T-LINT-3** All trigger functions added in 0041–0042 have `EXECUTE` revoked from `PUBLIC`, `anon`, `authenticated`.
