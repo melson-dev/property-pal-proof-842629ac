@@ -6,8 +6,8 @@
 --   * anon           -> no policy on any vocabulary table => denied.
 --   * service_role   -> bypasses RLS (Postgres default). Admin write
 --                       RPCs perform writes and check
---                       public.is_platform_admin(_actor_user_id) in
---                       the RPC body.
+--                       private._internal_is_platform_admin(_actor_user_id)
+--                       in the RPC body (approved Gate 1 helper).
 --
 -- Scope of "active" per table:
 --   * areas             -> deleted_at IS NULL
