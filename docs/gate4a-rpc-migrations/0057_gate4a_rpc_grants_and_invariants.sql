@@ -392,4 +392,4 @@ begin
 end;
 $$;
 
-commit;
+-- (no inner COMMIT; consolidated migration owns the single outer txn)
