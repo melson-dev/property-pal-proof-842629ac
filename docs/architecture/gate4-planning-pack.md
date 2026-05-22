@@ -9,6 +9,17 @@ constrain decisions made now.
 
 All names below are proposals. Final names are locked at SQL gate, not here.
 
+> **Revision r2 — Codex clarifications applied.** Material changes:
+> visibility enum reduced to `private | workspace` for Gate 4; `workspace`
+> grants read-only (no edit); Talep is owner-private even when linked to a
+> workspace-readable customer; matcher must not leak existence/counts/scores
+> of inaccessible rows; vocabulary split into stable enums vs. mutable
+> lookup tables (`areas`, `feature_tag` are tables, not enums); explicit
+> ownership-at-create rule and re-derive-from-row rule for mutations;
+> full access matrix added; UI honesty note added; test matrix expanded.
+> Sections changed: §1, §2.1–2.2, §2.6, §3.1–3.2, §3.4, §3.8, §4, §5, §7,
+> §8, plus new §4.1 (access matrix) and §4.2 (UI honesty).
+
 ---
 
 ## 0. Inherited rules (recap, non-negotiable)
@@ -35,28 +46,60 @@ choice below:
 
 ---
 
-## 1. Shared vocabulary / enums (used by both Customer Request and Property)
+## 1. Shared vocabulary — stable enums vs. mutable lookup tables
 
-These enums must be defined **once** and referenced by both sides so the
-matching engine in Gate 7 can compare without coercion. Drift between
-Talep and Property enums is the single largest matching risk.
+Codex clarification: vocabulary must be split by stability. Postgres enums
+are painful to mutate (rename/remove requires migrations and locks). Use
+enums **only** for values that are part of the product contract and almost
+never change. Use lookup tables for anything users or ops may add over
+time.
 
-Proposed enum surface (names indicative):
+### 1.A Stable Postgres enums (Gate 4-0)
 
-| Concept                | Proposed enum / type            | Values (proposed)                                                              | Notes |
-|------------------------|---------------------------------|--------------------------------------------------------------------------------|-------|
-| Operation type         | `op_type`                       | `sale`, `rent`                                                                 | Drives almost all downstream behavior. Required on both sides. |
-| Property type          | `property_type`                 | `apartment`, `residence`, `villa`, `detached_house`, `land`, `office`, `shop`, `building`, `other` | Must match real TR real-estate categories. `other` is allowed but excluded from rule-based matching. |
-| Room count             | `room_count`                    | `studio`, `1+0`, `1+1`, `2+1`, `3+1`, `4+1`, `5+1`, `6+plus`, `not_applicable` | `not_applicable` for land/shop/office. Stored as enum, not parsed text. |
-| Currency               | `currency_code`                 | `TRY`, `USD`, `EUR`, `GBP`                                                     | ISO-4217 subset. Workspace default currency is a separate concern. |
-| Location granularity   | `area_ref` (FK to `areas` table)| `country / city / district / neighborhood`                                     | Use a hierarchical `areas` table, not free text. Talep stores **multiple** preferred/unwanted areas; property stores **one** area_id at the deepest known level. |
-| Purpose / intent       | `purpose`                       | `self_use`, `investment`, `family`, `relocation`, `business`, `unspecified`    | Talep-side classifier. Property may carry a `seller_intent` (e.g. `urgent_sale`) but that is a different enum. |
-| Must-have features     | `feature_tag`                   | controlled vocabulary, e.g. `parking`, `elevator`, `balcony`, `sea_view`, `furnished`, `gas_heating`, `security`, `pool`, `garden`, ... | Stored as `feature_tag[]`. Both sides use the **same** vocabulary table. Free-text is not allowed in this slot. |
-| Unwanted features      | `feature_tag` (same set)        | same vocabulary                                                                | Talep-only. Used as a hard exclude in matching. |
-| Building age bucket    | `building_age_bucket`           | `new`, `0_5`, `5_10`, `10_20`, `20_plus`                                       | Optional both sides. |
-| Floor preference       | `floor_preference`              | `any`, `ground`, `mid`, `top`, `not_ground`                                    | Talep-only. Property carries actual `floor` integer. |
+These are part of the product contract; changes require a migration on
+purpose.
 
-Open vocabulary decisions are tracked in §10.
+| Concept                | Proposed enum         | Values (proposed)                                                              |
+|------------------------|-----------------------|--------------------------------------------------------------------------------|
+| Operation type         | `op_type`             | `sale`, `rent`                                                                 |
+| Visibility (Gate 4)    | `visibility`          | `private`, `workspace` &nbsp;— **only these two are enabled in Gate 4.** `shared` is a documented future value and is **not** added to the enum until `resource_shares` exists (Gate 4D). |
+| Currency               | `currency_code`       | `TRY`, `USD`, `EUR`, `GBP` (ISO-4217 subset)                                   |
+| Room count             | `room_count`          | `studio`, `1+0`, `1+1`, `2+1`, `3+1`, `4+1`, `5+1`, `6+plus`, `not_applicable` |
+| Purpose / intent       | `purpose`             | `self_use`, `investment`, `family`, `relocation`, `business`, `unspecified`    |
+| Building age bucket    | `building_age_bucket` | `new`, `0_5`, `5_10`, `10_20`, `20_plus`                                       |
+| Floor preference       | `floor_preference`    | `any`, `ground`, `mid`, `top`, `not_ground`                                    |
+| Property kind          | `property_type`       | `apartment`, `residence`, `villa`, `detached_house`, `land`, `office`, `shop`, `building`, `other` |
+
+`property_type` sits at the edge of "stable vs mutable". It is shipped as
+an enum because matching relies on hard equality and the set is small,
+but we treat schema changes to it as a deliberate release event.
+
+### 1.B Mutable lookup tables (Gate 4-0)
+
+These are first-class tables with `id`, `created_at`, `deleted_at`,
+RLS, and admin-controlled writes (no client DML). Values can be added
+over time without a schema migration.
+
+| Concept                | Proposed table        | Shape (proposed)                                                                                                                           |
+|------------------------|-----------------------|---------------------------------------------------------------------------------------------------------------------------------------------|
+| Location hierarchy     | `areas`               | `id uuid pk, parent_id uuid null, level enum('country','city','district','neighborhood'), name text, slug text, code text null, deleted_at` — hierarchical. Talep stores `preferred_area_ids[]` / `unwanted_area_ids[]`. Property stores a single `area_id` at the deepest known level. |
+| Feature catalog        | `feature_tag`         | `id uuid pk, slug text unique, label text, category text, deprecated_at timestamptz null` — single shared catalog. Both Talep and Property reference these by `id` (or `slug` — decide at 4-0). Free text is **not** allowed in feature slots. |
+
+Rationale: `areas` must grow as users discover gaps, and TR
+neighborhood data is large/noisy; an enum is the wrong shape. The
+feature catalog must allow ops to retire obsolete tags
+(`deprecated_at`) without breaking historical rows.
+
+### 1.C Drift control
+
+Both sides (Talep and Property) reference the same enums and the same
+lookup tables. Drift is the #1 matching risk. Mitigations:
+
+- Pre-gate **4-0** locks §1.A enums + §1.B lookup tables (and seeds
+  `areas` at province/district level) before either 4A or 4B opens.
+- Static test in CI: every Talep/Property column that names a feature or
+  area must reference the shared catalog/table, not a column-local enum
+  or text field.
 
 ---
 
@@ -69,21 +112,34 @@ Open vocabulary decisions are tracked in §10.
 - `customer_id uuid not null` — FK to `customers` (the existing Gate 3 row).
   One customer may have multiple open requests over time.
 - `owner_user_id uuid not null` — the user this request belongs to.
-  Defaults to the creating user.
-- `visibility` (enum, default `private`): `private | workspace | shared`.
-  In Gate 4A we ship only `private` and `workspace`. `shared` is reserved
-  for Gate 4D; the column exists so we don't migrate later.
+  Defaults to the creating user. **Must be an active member of
+  `workspace_id` at create time** (validated inside the create RPC).
+- `visibility visibility not null default 'private'` — Gate 4 allowed
+  values: `private`, `workspace`. See §1.A.
 - `status` (enum): `open | matching | offer | won | lost | archived`.
 - `created_at`, `updated_at`, `deleted_at`, `deleted_reason`.
 
-### 2.2 Privacy model
-- A request is **owner-private by default**, even inside a workspace with
+### 2.2 Privacy model — Talep is owner-private from day one
+- A Talep is **owner-private by default**, even inside a workspace with
   multiple members. This is the explicit shift from Gate 3.
+- A Talep may link (`customer_id`) to a `customers` row that is
+  workspace-readable under Gate 3 RLS. The Talep itself **remains
+  private** regardless of the customer's visibility. Linkage is not
+  leakage.
+- Do **not** denormalize Talep budget, intent, summary, must-have/unwanted
+  features, areas, or any other sensitive request field onto `customers`,
+  `contacts`, `app_events.metadata`, or any other workspace-readable
+  surface. The only fields that may surface workspace-side are: the
+  existence of *some* request count is **not** allowed either (it leaks
+  ownership patterns).
 - Workspace membership alone does **not** grant read on a `private`
-  request. Read requires owner OR `visibility='workspace'` OR an accepted
-  share (Gate 4D).
+  Talep. Read requires owner OR `visibility='workspace'` OR an accepted
+  share (Gate 4D, not enabled in Gate 4).
+- `visibility='workspace'` grants **read only**. It does not grant
+  edit/mutation. Edit remains owner-only unless a later explicit
+  edit-permission rule is added (Gate 4D `permission='edit'` share).
 - Trash is per-owner. A workspace admin does **not** see another owner's
-  private trashed requests.
+  private trashed Talep.
 
 ### 2.3 Structured, matching-ready fields (no free text where avoidable)
 - `op_type op_type not null`.
@@ -92,10 +148,11 @@ Open vocabulary decisions are tracked in §10.
 - `budget_min numeric(14,2)`, `budget_max numeric(14,2)`, `currency currency_code`.
   Validation trigger (not CHECK): `budget_min <= budget_max` when both set.
 - `preferred_area_ids uuid[]` — FK references validated at write time
-  inside the RPC (Postgres can't FK an array; the RPC validates).
+  inside the RPC (Postgres can't FK an array; the RPC validates against
+  the `areas` lookup table).
 - `unwanted_area_ids uuid[]` — same shape, used as a hard exclude.
-- `must_have_features feature_tag[]`.
-- `unwanted_features feature_tag[]`.
+- `must_have_feature_ids uuid[]` — references `feature_tag`.
+- `unwanted_feature_ids uuid[]` — references `feature_tag`.
 - `purpose purpose`.
 - `floor_preference floor_preference`.
 - `building_age_buckets building_age_bucket[]`.
@@ -119,14 +176,28 @@ Open vocabulary decisions are tracked in §10.
 - Justification gate: the only way a free-text column lands on this table
   is a separate plan documenting why structured fields can't represent it.
 
-### 2.6 Write surface (no SQL, but contract is fixed)
+### 2.6 Write surface — re-derive workspace and owner from the row
 - `rpc_customer_request_create(_actor_user_id, _workspace_id, _payload jsonb)`
+  - validates `_actor_user_id` is an active member of `_workspace_id`,
+  - sets `owner_user_id = _actor_user_id` (creator-is-owner in v1),
+  - validates the chosen `owner_user_id` is an active member of
+    `_workspace_id` (redundant in v1 but enforced for future where
+    create-on-behalf-of is enabled).
 - `rpc_customer_request_update(_actor_user_id, _request_id, _patch jsonb)`
 - `rpc_customer_request_change_status(_actor_user_id, _request_id, _to_status, _reason)`
 - `rpc_customer_request_trash(_actor_user_id, _request_id, _reason)`
 - `rpc_customer_request_restore(_actor_user_id, _request_id)`
-- All RPCs verify actor is owner OR (visibility='workspace' AND workspace
-  admin) OR accepted-share editor. No `auth.uid()` inside.
+- **Existing-row mutation rule (Codex clarification):** every
+  mutating RPC except `_create` loads the target row first and derives
+  `workspace_id` and `owner_user_id` from the stored row. It then
+  authorizes against the derived values. **Caller-supplied
+  `workspace_id` is never trusted for existing-row authorization.**
+- Authorization predicate inside RPCs:
+  - `_actor_user_id` is an active member of the row's `workspace_id`,
+  - AND (`_actor_user_id = owner_user_id` OR an accepted share with
+    `permission='edit'` exists (4D — not present in Gate 4)).
+  - `visibility='workspace'` does **not** grant edit; it grants read.
+- No `auth.uid()` inside the RPC body.
 
 ---
 
@@ -137,10 +208,12 @@ Open vocabulary decisions are tracked in §10.
 - `id uuid pk`.
 - `workspace_id uuid not null` — tenant boundary (billing/isolation).
 - `owner_user_id uuid not null` — **NOT NULL**, no default-to-null escape.
-- `visibility` (enum, **default `private`**): `private | workspace | shared_link | public`.
-  Gate 4B ships `private` and `workspace` only. `shared_link` and `public`
-  are reserved for Gate 4D and a future public-listing gate; columns exist
-  so we don't migrate.
+  **Must be an active member of `workspace_id` at create time** (validated
+  inside the create RPC).
+- `visibility visibility not null default 'private'` — Gate 4 allowed
+  values: `private`, `workspace`. `shared_link` / `public` are
+  future-state only and are **not** added to the enum until a dedicated
+  gate justifies them. See §1.A.
 - `portfolio_id uuid null` — optional grouping (a property may belong to
   a portfolio collection owned by the same `owner_user_id`).
 - `created_at`, `updated_at`, `deleted_at`, `deleted_reason`.
@@ -151,42 +224,59 @@ Open vocabulary decisions are tracked in §10.
 - Read predicate (intent, not SQL): `deleted_at IS NULL`
   AND `current_user_is_workspace_member(workspace_id)`
   AND (`owner_user_id = auth.uid()` OR `visibility = 'workspace'` OR
-  accepted_share_exists).
+  accepted_share_exists [4D, not enabled in Gate 4]).
+- `visibility='workspace'` grants **read only**. Edit remains owner-only.
+  Workspace members cannot mutate another owner's property, even when
+  it is workspace-readable. The only way to grant edit to another user
+  is an accepted `resource_share` with `permission='edit'` in 4D.
 - Trash is per-owner. Workspace admins see workspace-visible trashed rows
   only; never another owner's private trash.
 - Platform admin: **no escape hatch**. Platform admin role does not
-  appear in the read predicate.
+  appear in the read predicate or the mutation predicate.
 
 ### 3.3 Property basic fields
 - `op_type op_type not null`.
 - `property_type property_type not null`.
 - `room_count room_count`.
-- `area_id uuid not null` — deepest known node in the `areas` hierarchy.
+- `area_id uuid not null` — deepest known node in the `areas` table.
 - `address_text text null` — opaque string for owner-only display;
-  excluded from non-owner share previews.
+  excluded from non-owner share previews and from `app_events.metadata`.
 - `gross_sqm int`, `net_sqm int`.
 - `floor int`, `total_floors int`.
 - `building_age_bucket building_age_bucket`.
 - `price numeric(14,2)`, `currency currency_code`.
-- `features feature_tag[]` — same vocabulary as §1.
+- `feature_ids uuid[]` — references `feature_tag`.
 
-### 3.4 Property owner / malik info
+### 3.4 Property owner / malik info — inherits property privacy
 - Embedded on `properties` for v1 (no separate `property_owners` table):
   - `malik_name text`
   - `malik_phone_e164 text`
   - `malik_email citext null`
   - `malik_relationship` (enum): `self | family | friend | client | other`
-- These fields are PII and **never** included in `app_events.metadata`,
-  share previews, or matching payloads sent to non-owners.
+  - `malik_negotiation_note text null` — owner-only narrative.
+- Malik PII inherits the property's privacy. If the property is private,
+  malik fields are private. If the property is `visibility='workspace'`,
+  malik fields are workspace-readable **only** to the extent the property
+  row is readable — they are not promoted to a more public surface.
+- The following must **never** appear in `app_events.metadata`:
+  - `malik_name`, `malik_phone_e164`, `malik_email`,
+    `malik_negotiation_note`, `address_text`,
+  - `price`, `expected_price`, any negotiation note or free text,
+  - any Talep field that classifies as sensitive (budget, must-haves,
+    unwanted features, area preferences, purpose, follow-up timing).
+- Share previews (Gate 4D, future) must omit all of the above. The
+  preview surface is an explicit allow-list per resource type, defined
+  alongside the share schema in 4D.
 - If multi-malik becomes a real need, promote to `property_owners` in a
   later gate; the v1 single-malik shape does not block that migration.
 
 ### 3.5 Missing-information contract
-- `completeness_score smallint generated` (computed in the RPC at write
+- `completeness_score smallint` (computed in the RPC at write
   time, not via a generated column — keeps logic versionable).
 - Fields contributing to completeness are an explicit allow-list, not
   "every column". Initial list: `op_type, property_type, room_count,
-  area_id, price, currency, gross_sqm, features (non-empty), malik_phone_e164`.
+  area_id, price, currency, gross_sqm, feature_ids (non-empty),
+  malik_phone_e164`.
 - Matching engine downweights low-completeness properties; it does not
   exclude them.
 
@@ -199,8 +289,8 @@ Open vocabulary decisions are tracked in §10.
 | `budget_min..max + currency` | `price + currency`        | range, FX-aware   |
 | `preferred_area_ids[]`       | `area_id` (and ancestors) | hierarchy match   |
 | `unwanted_area_ids[]`        | `area_id` (and ancestors) | hard exclude      |
-| `must_have_features[]`       | `features[]`              | subset            |
-| `unwanted_features[]`        | `features[]`              | disjoint          |
+| `must_have_feature_ids[]`    | `feature_ids[]`           | subset            |
+| `unwanted_feature_ids[]`     | `feature_ids[]`           | disjoint          |
 | `min/max_area_sqm`           | `gross_sqm` / `net_sqm`   | range             |
 | `building_age_buckets[]`     | `building_age_bucket`     | membership        |
 | `floor_preference`           | `floor`                   | rule mapping      |
@@ -212,14 +302,22 @@ Open vocabulary decisions are tracked in §10.
   search, geocoding pipelines, signed map tiles). Defer to a dedicated
   gate after matching ships.
 
-### 3.8 Write surface
+### 3.8 Write surface — re-derive workspace and owner from the row
 - `rpc_property_create(_actor_user_id, _workspace_id, _payload jsonb)`
+  - validates `_actor_user_id` is an active member of `_workspace_id`,
+  - sets `owner_user_id = _actor_user_id` (creator-is-owner in v1),
+  - validates `owner_user_id` is an active member of `_workspace_id`.
 - `rpc_property_update(_actor_user_id, _property_id, _patch jsonb)`
 - `rpc_property_change_visibility(_actor_user_id, _property_id, _to)`
+  — `_to` may only be a Gate 4 enabled value (`private` or `workspace`).
 - `rpc_property_trash(_actor_user_id, _property_id, _reason)`
 - `rpc_property_restore(_actor_user_id, _property_id)`
-- Same `_actor_user_id` discipline as Gate 3. Service-role only. No
-  `auth.uid()` inside.
+- **Existing-row mutation rule:** every mutating RPC except `_create`
+  loads the target row first and derives `workspace_id` and
+  `owner_user_id` from the stored row, then authorizes against those
+  derived values. Caller-supplied `workspace_id` is never trusted for
+  existing-row authorization.
+- Service-role only. No `auth.uid()` inside.
 
 ---
 
@@ -234,7 +332,7 @@ AND current_user_is_workspace_member(workspace_id)
 AND (
      owner_user_id = auth.uid()
   OR visibility = 'workspace'
-  OR EXISTS (accepted resource_share for current user)
+  -- OR EXISTS (accepted resource_share for current user)   -- 4D, NOT in Gate 4
 )
 ```
 
@@ -243,32 +341,90 @@ AND (
 - Workspace admin: trashed rows where `visibility='workspace'` only.
 - Nobody else.
 
-**Write**
-- RLS denies all direct writes.
-- All mutations go through service-role RPCs, which check:
-  1. actor is a member of the row's `workspace_id`,
-  2. actor is owner OR (visibility='workspace' AND workspace admin) OR
-     accepted-share with `permission='edit'`.
+**Write (RPC, never client DML)**
+- RLS denies all direct writes from end-user roles.
+- All mutations go through service-role RPCs, which check, against the
+  row-derived `workspace_id` / `owner_user_id`:
+  1. actor is an active member of the row's `workspace_id`,
+  2. actor is `owner_user_id`
+     (OR an accepted `resource_share` with `permission='edit'` — 4D only).
+- `visibility='workspace'` is a **read** grant only; it does not satisfy
+  the write predicate.
 
 **Platform admin**
 - No row in the predicate. Platform admin gets exactly the same access as
   any other user. CRM/property data is not a support surface.
+
+### 4.1 Access matrix (Gate 4 enabled state)
+
+R = read, W = write/mutate, "—" = denied.
+
+| Caller                                     | private own row | private other-owner row | visibility='workspace' row | future accepted share (view) | future accepted share (edit) |
+|--------------------------------------------|:---:|:---:|:---:|:---:|:---:|
+| Owner of row                               | R+W | n/a | R+W | R+W | R+W |
+| Non-owner active workspace member          |  —  |  —  | R   | n/a | n/a |
+| Workspace admin (non-owner)                |  —  |  —  | R (+W only via share-edit, never via admin role) | n/a | n/a |
+| Future accepted share — `permission=view`  | R (only for the shared row) | — (other rows) | n/a | R | — |
+| Future accepted share — `permission=edit`  | R+W (only for the shared row) | — (other rows) | n/a | n/a | R+W |
+| Platform admin                             |  —  |  —  |  —  |  —  |  —  |
+| Authenticated non-member of workspace      |  —  |  —  |  —  |  —  |  —  |
+| Anonymous                                  |  —  |  —  |  —  |  —  |  —  |
+
+Notes:
+- "Workspace admin (non-owner)" is **not** elevated. Admin role only
+  affects workspace-management surfaces (members, billing, settings),
+  not CRM/property row access. The only way an admin reads another
+  owner's private row is via an accepted share, same as any user.
+- "Future accepted share" rows are documented for design continuity;
+  they are **not** enabled in Gate 4 because `resource_shares` does not
+  exist yet.
+
+### 4.2 UI honesty (cross-reference, no UI changes here)
+
+- Solo workspace (`workspaces.is_personal = true AND member_count = 1`)
+  may surface "My contacts" / "My customers". This is honest because
+  the owner is the only possible reader.
+- Multi-member workspaces must **not** imply that contacts/customers are
+  private. Gate 3 `contacts` and `customers` remain workspace-readable
+  (any active workspace member can read every active contact/customer
+  in the workspace). UI copy must reflect that.
+- Note for product/UX docs: Gate 3 `contacts`/`customers` stay
+  workspace-readable until a future migration adds
+  `owner_user_id` + `visibility` to those tables (deferred; not in
+  Gate 4). New Gate 4 entities (`customer_requests`, `properties`,
+  `portfolios`) are owner-private from day one.
 
 ---
 
 ## 5. Matching readiness (Gate 7 preview)
 
 - Rule-based matcher (no AI) can handle every row in §3.6 today, given
-  the shared enums in §1. This is the reason §1 must be locked before
-  4A/4B SQL.
+  the shared enums in §1.A and shared lookup tables in §1.B. This is the
+  reason §1 must be locked before 4A/4B SQL.
 - AI-assisted matching (Gate 9) is layered on top to reason about:
   - free-text narrative (from Customer Memory / Property Memory, Gate 4C),
   - intent inference (e.g. "wants a quiet street" → feature heuristics),
   - tie-breaking when rule-based returns many candidates.
-- **Access invariant**: the matcher must only return a (request, property)
-  pair if the caller can read **both** sides under §4. This is enforced
-  by running the matcher under the caller's RLS context, not as service
-  role. A service-role matcher would leak private properties.
+- **Access invariant (Codex clarification):** the matcher must only return
+  a `(request, property)` pair when the caller can read **both** sides
+  under §4. This is enforced by running the matcher under the caller's
+  RLS context, not as service role. A service-role matcher would leak
+  private properties.
+- **No-leak invariant:** the matcher must not expose the *existence* of
+  inaccessible rows. Specifically forbidden in any matcher response,
+  count, badge, or hint surface:
+  - "N more results hidden" counters that include inaccessible rows,
+  - aggregate score distributions computed over inaccessible rows,
+  - per-property snippets, addresses, prices, or malik info for
+    inaccessible properties,
+  - per-Talep budget, must-have, or area summaries for inaccessible
+    requests,
+  - explanation strings that reference field values of an inaccessible
+    row,
+  - any "matched X but you don't have access" toast.
+- Counts, scores, and explanations are computed **only over rows the
+  caller can read on both sides**. Inaccessible pairs are not counted,
+  not scored, not summarized, not hinted.
 
 ---
 
@@ -293,7 +449,10 @@ AND (
 ## 7. Future sharing readiness (Gate 4D, not now)
 
 - Schema-compatible decisions taken now so 4D is additive:
-  - `visibility` enum already includes `shared` / `shared_link`.
+  - `visibility` enum is currently `private | workspace` only. A future
+    `shared` value will be added in 4D when `resource_shares` exists.
+    No "reserved but unused" values are added now, to avoid the
+    appearance that a code path treats `shared` as live.
   - `resource_shares` table will key on `(resource_type, resource_id,
     shared_with_email)`. Both `customer_requests` and `properties` are
     valid `resource_type` values from day one of 4D.
@@ -302,8 +461,11 @@ AND (
   - share-by-email UX,
   - pending-invite discovery,
   - revocation UI,
-  - email notification on share.
-- **Never** in Gate 4: public share links, unauthenticated read URLs.
+  - email notification on share,
+  - share preview field allow-lists (must explicitly exclude all PII
+    listed in §3.4).
+- **Never** in Gate 4 or 4D: public share links, unauthenticated read
+  URLs. A future public-listing gate is a separate decision.
 
 ---
 
@@ -313,27 +475,42 @@ AND (
 |---|---|---|
 | T1  | Owner reads own private property | allowed |
 | T2  | Workspace member (non-owner) reads private property | **denied** |
+| T2a | Workspace member (non-owner) tries to **mutate** private property | **denied** |
+| T2b | Workspace member (non-owner) tries to **mutate** workspace-visible property they don't own | **denied** (workspace grants read only) |
 | T3  | Workspace member reads `visibility='workspace'` property | allowed |
 | T4  | Platform admin reads any other user's private property | **denied** |
-| T5  | Non-member reads any property in another workspace | **denied** |
-| T6  | Accepted share (view) reads shared property | allowed (4D) |
+| T4a | Platform admin mutates any other user's property | **denied** |
+| T5  | Non-member of workspace reads any property in that workspace | **denied** |
+| T5a | Anonymous reads any property | **denied** |
+| T6  | Accepted share (view) reads shared property | allowed (4D — not in Gate 4) |
 | T7  | Revoked share reads shared property | **denied** |
 | T8  | Owner trashes own private property; owner sees in trash | allowed |
 | T9  | Workspace admin sees other owner's private trash | **denied** |
 | T10 | Workspace admin sees `visibility='workspace'` trash | allowed |
 | T11 | Restore by non-owner of private row | **denied** |
-| R1  | Owner reads own private request | allowed |
-| R2  | Workspace member reads other owner's private request | **denied** |
-| R3  | Request privacy survives status change | allowed/denied unchanged |
+| T12 | Create property with `owner_user_id` not a member of `workspace_id` | **denied by RPC** |
+| T13 | Update property where caller passes a different `workspace_id` than the row's stored value | **ignored**; RPC re-derives from the row and authorizes accordingly |
+| R1  | Owner reads own private Talep | allowed |
+| R1a | Owner mutates own private Talep | allowed |
+| R2  | Workspace member (non-owner) reads other owner's private Talep | **denied** |
+| R2a | Workspace member (non-owner) reads a Talep linked to a customer they can read | **denied** (linkage is not leakage) |
+| R2b | Workspace member (non-owner) tries to mutate workspace-visible Talep | **denied** (read-only grant) |
+| R3  | Talep privacy survives status change | allowed/denied unchanged from §4 |
+| R4  | Workspace member listing customers sees customer row but does **not** see private Talep count, budget, or summary | pass |
 | M1  | Matcher returns pair where caller can read both sides | allowed |
 | M2  | Matcher hides property the caller can't read, even if request matches | **filtered out** |
 | M3  | Matcher hides request the caller can't read | **filtered out** |
-| A1  | `app_events.metadata` for property create contains no malik PII | pass |
-| A2  | `app_events.metadata` for request create contains no budget if request is private | pass (only owner-safe metadata) |
-| A3  | `app_events.metadata` for trash contains `reason`, no row body | pass |
+| M4  | Matcher response includes a "N more hidden" counter computed over inaccessible rows | **forbidden** (fail) |
+| M5  | Matcher returns a per-property snippet/explanation for an inaccessible property | **forbidden** (fail) |
+| M6  | Matcher returns aggregate scores computed over inaccessible rows | **forbidden** (fail) |
+| A1  | `app_events.metadata` for property create contains `malik_name`/`malik_phone_e164`/`malik_email`/`malik_negotiation_note`/`address_text` | **forbidden** (fail) |
+| A2  | `app_events.metadata` for property create contains `price` or any negotiation note / free text | **forbidden** (fail) |
+| A3  | `app_events.metadata` for Talep create contains `budget_min`/`budget_max`/feature/area/purpose payload | **forbidden** (fail) |
+| A4  | `app_events.metadata` for trash contains `reason`, no row body | pass |
 | W1  | Direct client DML on `properties` / `customer_requests` | **denied by RLS** |
 | W2  | RPC called with mismatched `_actor_user_id` vs caller JWT | **rejected** (server fn validates before RPC call) |
 | W3  | RPC called by non-member of workspace | **denied inside RPC** |
+| W4  | `rpc_property_change_visibility` called with `_to='shared'` in Gate 4 | **denied** (value not enabled) |
 
 ---
 
@@ -344,10 +521,11 @@ Planning / reference (now):
 - `docs/architecture/solo-first-and-gate4-properties-plan.md` (existing)
 
 Future SQL gates (do not create yet):
-- `docs/gate4a-migrations/` — `customer_requests` table, enums, RLS, RPCs, app_events check
-- `docs/gate4b-migrations/` — `properties`, `portfolios`, enums, RLS, RPCs, app_events check
+- `docs/gate4-0-migrations/` — shared enums (§1.A), `areas` + `feature_tag` lookup tables (§1.B), `app_events` metadata allow-list
+- `docs/gate4a-migrations/` — `customer_requests` table, RLS, RPCs, app_events check
+- `docs/gate4b-migrations/` — `properties`, `portfolios`, RLS, RPCs, app_events check
 - `docs/gate4c-migrations/` — `customer_memory`, `property_memory`
-- `docs/gate4d-migrations/` — `resource_shares`, share RPCs
+- `docs/gate4d-migrations/` — `resource_shares`, share RPCs, `visibility='shared'` enablement
 - `docs/gate4a-server-functions/`, `docs/gate4b-server-functions/`, etc.
 - `docs/gate4a-tests/`, `docs/gate4b-tests/`, ...
 
@@ -364,13 +542,13 @@ Future code (do not create yet):
 
 ## 10. Recommended gate split
 
-**Recommendation: split 4A and 4B into separate SQL gates, but lock §1
+**Recommendation: split 4A and 4B into separate SQL gates, with §1
 (shared vocabulary) as its own pre-gate (4-0).**
 
 Rationale:
-- Enum drift is the #1 matching risk. A pre-gate (4-0) that lands enums
-  + `areas` + `feature_tag` vocabulary alone is small, low-risk, and
-  unblocks both 4A and 4B in parallel.
+- Enum/lookup drift is the #1 matching risk. A pre-gate (4-0) that lands
+  enums + `areas` + `feature_tag` alone is small, low-risk, and unblocks
+  both 4A and 4B in parallel.
 - 4A (`customer_requests`) and 4B (`properties`) each carry their own
   RLS surface, their own RPCs, their own test matrix. Combining them
   into one SQL gate creates a single large migration that is harder to
@@ -380,11 +558,12 @@ Rationale:
   table before applying it to properties.
 
 Proposed order:
-1. **Gate 4-0** — shared enums + `areas` + `feature_tag` vocabulary (SQL).
+1. **Gate 4-0** — shared enums (§1.A) + `areas` + `feature_tag` lookups
+   (§1.B) + `app_events` metadata allow-list.
 2. **Gate 4A** — `customer_requests` (SQL, RPCs, server fns, UI).
 3. **Gate 4B** — `properties` + `portfolios` (SQL, RPCs, server fns, UI).
 4. **Gate 4C** — memory tables.
-5. **Gate 4D** — `resource_shares` + sharing UX.
+5. **Gate 4D** — `resource_shares` + sharing UX + enable `visibility='shared'`.
 6. **Gate 5+** — activities, photos, matching, AI.
 
 If timeline pressure forces a merge, merge **4-0 + 4A**, never 4A + 4B.
@@ -393,18 +572,21 @@ If timeline pressure forces a merge, merge **4-0 + 4A**, never 4A + 4B.
 
 ## 11. Risks
 
-- **R1 Enum drift** if 4A and 4B are designed independently. Mitigation:
-  Gate 4-0 above.
+- **R1 Enum/lookup drift** if 4A and 4B are designed independently.
+  Mitigation: Gate 4-0 above.
 - **R2 PII leakage via `app_events.metadata`** — easy to regress.
   Mitigation: explicit allow-list per event type, enforced by a CHECK on
   the event-type → metadata schema, with a static test that scans the
-  RPCs for forbidden keys.
+  RPCs for forbidden keys (malik PII, address, price, Talep budget /
+  feature / area payload).
 - **R3 Trash visibility asymmetry** — owners can lose visibility into
   rows a workspace admin trashed for them. Mitigation: workspace admin
   cannot trash a `private` row owned by someone else; restrict in RPC.
-- **R4 Matcher bypassing RLS** — if the matcher runs as service role, it
-  leaks private rows. Mitigation: matcher runs under caller RLS; the
-  service-role version is internal-only and never returns rows to the UI.
+- **R4 Matcher bypassing RLS / leaking existence** — if the matcher runs
+  as service role, or surfaces counts/scores over inaccessible rows, it
+  leaks private data. Mitigation: matcher runs under caller RLS;
+  counters, scores, snippets, and "hidden result exists" hints are
+  computed strictly over caller-readable rows on both sides (§5).
 - **R5 Map / lat-lng creep** — strong product pull to add a map. Holding
   the line in 4B until matching ships is a deliberate choice; revisit
   in a dedicated gate.
@@ -419,22 +601,40 @@ If timeline pressure forces a merge, merge **4-0 + 4A**, never 4A + 4B.
   closes whether FX is "convert at match time" or "store normalized
   amount". Recommendation: store original `(amount, currency)` and let
   the matcher compute FX from a daily snapshot table.
+- **R9 Workspace-id spoofing on update** — caller-supplied `workspace_id`
+  on mutating RPCs is an authorization bypass risk if used for the auth
+  check. Mitigation: §2.6 / §3.8 re-derive rule, plus tests T13.
+- **R10 Visibility enum creep** — adding `shared` / `shared_link` /
+  `public` "for future use" creates code paths that may behave as if the
+  value is live. Mitigation: enum stays at `private | workspace` until
+  the gate that actually implements the new value (Codex clarification).
+- **R11 Linked-customer leakage** — workspace-readable customers must
+  not expose private Talep rows linked to them (count, budget, summary,
+  feature/area set). Mitigation: tests R2a and R4.
 
 ---
 
-## 12. Open questions (need user decision before SQL begins)
+## 12. Open questions (need user decision before Gate 4-0 SQL plan begins)
 
-1. **Visibility enum values for 4A/4B**: lock `private | workspace`
-   for now, and reserve `shared` / `shared_link` / `public` as defined
-   but unused? Or only define `private | workspace` and add the rest in
-   4D?
-2. **`portfolios` in 4B or 4D?** A portfolio is a personal collection.
+Resolved by this revision:
+- ~~Visibility enum scope~~ → `private | workspace` only in Gate 4.
+- ~~Enum vs lookup table for `areas` and `feature_tag`~~ → both are
+  mutable lookup tables (§1.B).
+- ~~Ownership-at-create enforcement~~ → required (§2.1, §3.1, T12).
+- ~~Existing-row mutation authorization source~~ → derive from row, not
+  caller (§2.6, §3.8, T13).
+- ~~Matcher leakage rules~~ → no counts/snippets/scores/hints over
+  inaccessible rows (§5, M4–M6).
+
+Still open:
+1. **`portfolios` in 4B or 4D?** A portfolio is a personal collection.
    It's small and natural to ship with 4B, but it adds one more table
    to the gate. Default recommendation: ship in 4B.
-3. **`areas` data source**: do we seed an opinionated TR
-   province/district/neighborhood set, or start empty and let users add
-   areas? Empty is dangerous for matching. Recommendation: seed
-   province + district at 4-0 close.
+2. **`areas` seed**: seed an opinionated TR province + district set at
+   4-0 close, or start empty? Recommendation: seed province + district.
+3. **`feature_tag` reference style**: store by `uuid` or by stable
+   `slug`? UUIDs are safer against rename; slugs are more debuggable.
+   Recommendation: UUID columns + indexed slug for human use.
 4. **Multi-malik in v1**: confirm single embedded malik is acceptable.
 5. **FX policy**: snapshot table vs convert-at-match. (See R8.)
 6. **Completeness scoring**: lock the v1 allow-list (§3.5) or let it
@@ -447,17 +647,31 @@ If timeline pressure forces a merge, merge **4-0 + 4A**, never 4A + 4B.
    Recommendation: generic, with RLS expressed via helper functions.
 9. **Rate limits**: do property create / request create need rate limits
    in the RPC (Gate 2 pattern) from day one?
-10. **App-events PII allow-list**: who owns the canonical list — this
-    doc, or a dedicated `docs/gate4-security/event-metadata-allowlist.md`?
+10. **App-events PII allow-list ownership**: this doc, or a dedicated
+    `docs/gate4-security/event-metadata-allowlist.md`? Recommendation:
+    dedicated doc landed in Gate 4-0 alongside the metadata CHECK.
 
 ---
 
-## 13. What to do next
+## 13. Readiness for Gate 4-0 review-only SQL planning
 
-- User reviews this pack and answers §12.
-- After answers land, produce **Gate 4-0 SQL plan** (review-only, still
-  no migrations): enums, `areas`, `feature_tag` vocabulary, app_events
-  metadata allow-list draft.
-- Only after 4-0 SQL plan is accepted do we open Gate 4A migration work.
+With this revision, the planning pack is ready to feed a Gate 4-0
+**review-only SQL plan** (no migrations, no schema changes yet). That
+next document should cover:
+
+- `CREATE TYPE` statements for §1.A enums (drafted, not executed).
+- `CREATE TABLE` shapes for `areas` and `feature_tag` (drafted,
+  including RLS sketch and admin-only write rule).
+- `app_events` metadata allow-list per planned event type, with the
+  forbidden-keys list from §3.4 and §8 (A1–A3) reflected as test
+  scaffolding.
+- Helper function shapes (`current_user_is_workspace_member`,
+  `current_user_is_active_member_of`) reused from Gate 1–3 where
+  possible.
+- Open questions §12 still outstanding by 4-0 SQL plan time.
+
+User must answer the remaining items in §12 before the Gate 4-0 SQL
+plan opens. After 4-0 SQL plan is accepted, we open Gate 4A migration
+work.
 
 Stop here. No implementation.
