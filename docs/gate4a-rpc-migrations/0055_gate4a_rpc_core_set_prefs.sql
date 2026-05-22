@@ -22,7 +22,7 @@
 -- _preferred: jsonb array of {area_id uuid, weight smallint 0..100}
 -- _excluded : jsonb array of uuid strings
 -- ============================================================================
-begin;
+-- (no inner BEGIN; consolidated migration owns the single outer txn)
 
 create or replace function private._internal_gate4a_request_set_areas(
   _actor_user_id uuid,
