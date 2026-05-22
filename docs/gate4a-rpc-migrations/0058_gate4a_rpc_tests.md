@@ -8,12 +8,14 @@ Runtime tests assume the migration above has been applied to dev.
 
 | ID | What | How |
 |---|---|---|
-| RPC-PS1 | All five files `0052..0057` parse via `psql --single-transaction --variable=ON_ERROR_STOP=1`. | CI step. |
+| RPC-PS1 | The consolidated Gate 4A RPC migration (0052+0053+0054+0055+0056+0057+0060 concatenated, wrapped in a single outer `BEGIN;`/`COMMIT;`) parses and applies cleanly. | CI step using `psql --variable=ON_ERROR_STOP=1` on the consolidated artifact. |
 | RPC-PS2 | No file under `docs/gate4a-rpc-migrations/*.sql` contains the bare terminator `end $$;` or `END $$;`. | `rg -n 'end\s*\$\$;' docs/gate4a-rpc-migrations` returns no matches. Every PL/pgSQL body terminates with `end;` (case-insensitive) BEFORE the dollar-quote close. |
 | RPC-PS3 | No file under `docs/gate4a-rpc-migrations/*.sql` references `public.iso_currency_code`. | `rg -n 'iso_currency_code' docs/gate4a-rpc-migrations` returns no matches. Only `public.currency_code` is used. |
 | RPC-PS4 | No file under `docs/gate4a-rpc-migrations/*.sql` contains `set search_path = public, private` (or any non-empty list). | `rg -n "set\s+search_path\s*=\s*(?!'')" docs/gate4a-rpc-migrations` returns no matches outside comments. |
 | RPC-PS5 | No file under `docs/gate4a-rpc-migrations/*.sql` contains `CREATE TEMP TABLE` in any case. | `rg -in 'create\s+temp\s+table' docs/gate4a-rpc-migrations` returns no matches. |
 | RPC-PS6 | Every set-pref core RPC parses its input via `jsonb_array_elements` / `jsonb_array_elements_text` / `jsonb_to_recordset` only. | repo grep + manual review. |
+| RPC-PS7 | **No inner transaction boundaries in 0052..0057 or 0060.** `rg -n '^\s*(begin|commit)\s*;' docs/gate4a-rpc-migrations/0052_*.sql docs/gate4a-rpc-migrations/0053_*.sql docs/gate4a-rpc-migrations/0054_*.sql docs/gate4a-rpc-migrations/0055_*.sql docs/gate4a-rpc-migrations/0056_*.sql docs/gate4a-rpc-migrations/0057_*.sql docs/gate4a-rpc-migrations/0060_*.sql` returns ZERO matches (case-insensitive). The fragments are pure body sections; the consolidated migration owns the one and only outer transaction. |
+| RPC-PS8 | **Consolidated migration has exactly one outer BEGIN and one outer COMMIT.** Build the consolidated artifact per the README "Mandatory apply shape" recipe; assert `grep -ic '^begin;$' artifact.sql == 1` and `grep -ic '^commit;$' artifact.sql == 1`. |
 
 ## Static / contract tests (DB introspection)
 
