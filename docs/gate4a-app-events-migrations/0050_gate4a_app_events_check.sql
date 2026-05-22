@@ -15,9 +15,13 @@
 --
 -- Validation method:
 --   Phase A and Phase C parse pg_get_constraintdef(...) by extracting all
---   single-quoted literals via regexp_matches, deduping, sorting, and
---   comparing to the expected sorted array EXACTLY (no subset checks).
---   Drift (missing OR extra slugs) aborts with a typed error.
+--   single-quoted literals via regexp_matches, deduping, sorting under
+--   COLLATE "C" (binary/ASCII, collation-independent), and comparing to
+--   the expected sorted array EXACTLY (no subset checks). Drift (missing
+--   OR extra slugs) aborts with a typed error. COLLATE "C" is required
+--   because the DB's default collation places '_' (0x5F) before '.' (0x2E),
+--   which would otherwise reorder 'customer_request.*' relative to
+--   'customer.*' and produce a false post_set_drift.
 --
 -- DO blocks use `END;` before the dollar-quote terminator (Gate 4A seed
 -- parse lesson applied).
@@ -81,7 +85,7 @@ BEGIN
 
   -- (A.2) Extract every single-quoted literal in the existing definition,
   -- dedupe + sort, and compare EXACTLY to the expected 15-element set.
-  SELECT array_agg(DISTINCT m[1] ORDER BY m[1])
+  SELECT array_agg(DISTINCT m[1] COLLATE "C" ORDER BY m[1] COLLATE "C")
     INTO v_actual_current
   FROM regexp_matches(v_def, '''([^'']+)''', 'g') AS m;
 
@@ -193,7 +197,7 @@ BEGIN
       v_count, v_def;
   END IF;
 
-  SELECT array_agg(DISTINCT m[1] ORDER BY m[1])
+  SELECT array_agg(DISTINCT m[1] COLLATE "C" ORDER BY m[1] COLLATE "C")
     INTO v_actual_all
   FROM regexp_matches(v_def, '''([^'']+)''', 'g') AS m;
 
