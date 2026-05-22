@@ -8,6 +8,16 @@
 --   * Every table, type, function reference is fully schema-qualified.
 --   * PL/pgSQL terminators use `end;` BEFORE the dollar-quote close.
 --   * All private helpers REVOKE EXECUTE from public/anon/authenticated.
+--
+-- ATOMIC APPLY (review-only note): when this pack is promoted to a real
+-- migration, 0052..0057 must be applied as ONE atomic transaction. Either
+--   (a) consolidate 0052..0057 into a single migration file with one
+--       outer BEGIN/COMMIT (preferred — mirrors prior gates), OR
+--   (b) keep separate files and rely on the per-file BEGIN/COMMIT below
+--       PLUS a wrapper script that aborts on first error.
+-- Partial install of the public wrapper surface is NOT acceptable.
+
+begin;
 
 -- Caps (kept as IMMUTABLE SQL fns rather than CHECKs so the values are
 -- visible to both core RPCs and the public wrappers).
