@@ -1,11 +1,29 @@
 # Gate 4A — app_events Event Types & Metadata Allow-List (review only)
 
-This document specifies the new `customer_request.*` event types and the
-strict, PII-safe metadata allow-list. The `app_events.event_type` CHECK
-constraint is **not** altered in 0040–0043; the CHECK update is a separate
-small migration that lands together with the Gate 4A SQL set in this PR's
-final state (file index `0045` reserved). It must add **only** the event
-types listed below and remove nothing.
+**Decision (Gate 4A schema apply):** Gate 4A schema apply is **schema-only**
+and does NOT implement RPC bodies or event emitters. Therefore the
+`app_events.event_type` CHECK SQL is **explicitly deferred** to the future
+Gate 4A RPC implementation PR. This file remains a **review-only event
+contract**, not an apply SQL file.
+
+Hard rules enforced by this decision:
+
+- No `customer_request.*` event row may be emitted in dev until a real SQL
+  migration expands `public.app_events.event_type` CHECK to include
+  **exactly** the 9 event types listed below (and removes nothing).
+- Gate 4A RPC implementation is **blocked** until that CHECK migration
+  exists, lands in `supabase/migrations/`, and is applied to dev.
+- That future CHECK migration MUST use the same hardened replacement
+  pattern as Gate 3 / Gate 4A 0040 (assert single existing CHECK by name,
+  assert current allow-list members are preserved, assert new members are
+  not already present, raise typed errors on drift, then DROP + ADD with
+  the same constraint name).
+- The alternative — including the CHECK ALTER in the Gate 4A schema apply
+  as `0045_gate4a_app_events_check.sql` — is rejected for this PR because
+  no emitter exists yet; adding event types without emitters introduces
+  drift between CHECK and code.
+
+
 
 ## Event types (Gate 4A additions)
 

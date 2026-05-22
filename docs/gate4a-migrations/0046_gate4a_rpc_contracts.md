@@ -111,8 +111,9 @@ Body:
 
 - Load row (including trashed rows; bypass core SELECT RLS via SECURITY
   DEFINER; authorize from loaded row — owner only).
-- Clear `deleted_at`, `deleted_by`, `purge_after`. Do NOT touch
-  `status_term_id` — previous status preserved.
+- Clear all three trash fields: `deleted_at := NULL`, `deleted_by := NULL`,
+  `purge_after := NULL`.
+- Do NOT touch `status_term_id` — previous status preserved.
 - Emit `customer_request.restored` with `request_id`, `customer_id`.
 
 ## Set-pref RPCs (idempotent set replacement)
