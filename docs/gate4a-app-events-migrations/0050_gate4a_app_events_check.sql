@@ -4,52 +4,63 @@
 -- Purpose:
 --   Extend public.app_events_event_type_check to accept the 9 Gate 4A
 --   customer_request.* event types. Preserve all 15 existing event types.
---   No row inserts. No RLS/grants change. No RPC. No UI.
 --
--- Pattern: hardened named-CHECK replacement, same as previous gates.
+-- Hard side-effect guarantees:
+--   * Zero INSERT INTO public.app_events in this migration.
+--   * Zero SAVEPOINT / ROLLBACK TO SAVEPOINT in this migration.
+--   * No app_events sequence advancement.
+--   * No RLS / grants / functions / views / triggers changed.
+--   * Accept/reject behavior is validated by the POST-APPLY TEST SUITE
+--     (see 0051_gate4a_app_events_tests.md, section AE-B), NOT here.
+--
+-- Validation method:
+--   Phase A and Phase C parse pg_get_constraintdef(...) by extracting all
+--   single-quoted literals via regexp_matches, deduping, sorting, and
+--   comparing to the expected sorted array EXACTLY (no subset checks).
+--   Drift (missing OR extra slugs) aborts with a typed error.
+--
 -- DO blocks use `END;` before the dollar-quote terminator (Gate 4A seed
 -- parse lesson applied).
 
 BEGIN;
 
 -- ---------------------------------------------------------------------------
--- Phase A — Pre-flight assertions
+-- Phase A — Pre-flight: exact-set validation of EXISTING CHECK
 -- ---------------------------------------------------------------------------
 DO $aec_pre$
 DECLARE
-  v_count            int;
-  v_def              text;
-  v_current_slugs    text[] := ARRAY[
-    'storage.upload_init',
-    'storage.signed_url_issued',
-    'storage.upload_validated',
-    'storage.delete',
-    'storage.cleanup_temp',
+  v_count           int;
+  v_def             text;
+  v_expected_current text[] := ARRAY[
     'contact.created',
-    'contact.updated',
-    'contact.trashed',
     'contact.restored',
-    'customer.created',
-    'customer.updated',
-    'customer.status_changed',
+    'contact.trashed',
+    'contact.updated',
     'customer.assigned',
+    'customer.created',
+    'customer.restored',
+    'customer.status_changed',
     'customer.trashed',
-    'customer.restored'
-  ];
-  v_new_slugs        text[] := ARRAY[
+    'customer.updated',
+    'storage.cleanup_temp',
+    'storage.delete',
+    'storage.signed_url_issued',
+    'storage.upload_init',
+    'storage.upload_validated'
+  ];  -- sorted ASC
+  v_new_slugs       text[] := ARRAY[
+    'customer_request.areas_set',
     'customer_request.created',
-    'customer_request.updated',
-    'customer_request.visibility_changed',
+    'customer_request.features_set',
+    'customer_request.restored',
     'customer_request.status_changed',
     'customer_request.trashed',
-    'customer_request.restored',
-    'customer_request.areas_set',
-    'customer_request.features_set',
+    'customer_request.updated',
+    'customer_request.visibility_changed',
     'customer_request.vocab_set'
-  ];
-  v_missing          text[] := ARRAY[]::text[];
-  v_already_present  text[] := ARRAY[]::text[];
-  s                  text;
+  ];  -- sorted ASC
+  v_actual_current  text[];
+  v_already_present text[];
 BEGIN
   -- (A.1) Exactly one CHECK named app_events_event_type_check on public.app_events.
   SELECT count(*), max(pg_get_constraintdef(c.oid))
@@ -68,27 +79,25 @@ BEGIN
       v_count, v_def;
   END IF;
 
-  -- (A.2) All 15 expected current slugs are present in the definition string.
-  FOREACH s IN ARRAY v_current_slugs LOOP
-    IF position(quote_literal(s) IN v_def) = 0 THEN
-      v_missing := v_missing || s;
-    END IF;
-  END LOOP;
+  -- (A.2) Extract every single-quoted literal in the existing definition,
+  -- dedupe + sort, and compare EXACTLY to the expected 15-element set.
+  SELECT array_agg(DISTINCT m[1] ORDER BY m[1])
+    INTO v_actual_current
+  FROM regexp_matches(v_def, '''([^'']+)''', 'g') AS m;
 
-  IF array_length(v_missing, 1) IS NOT NULL THEN
+  IF v_actual_current IS DISTINCT FROM v_expected_current THEN
     RAISE EXCEPTION
-      'gate4a_app_events.current_set_drift: existing CHECK is missing expected current event types: %; def=%',
-      v_missing, v_def;
+      'gate4a_app_events.current_set_drift: existing CHECK event type set does not match expected baseline. expected=%, actual=%, def=%',
+      v_expected_current, v_actual_current, v_def;
   END IF;
 
-  -- (A.3) None of the 9 new slugs already appear (double-apply guard).
-  FOREACH s IN ARRAY v_new_slugs LOOP
-    IF position(quote_literal(s) IN v_def) > 0 THEN
-      v_already_present := v_already_present || s;
-    END IF;
-  END LOOP;
+  -- (A.3) Double-apply guard: none of the 9 new slugs may already appear.
+  SELECT array_agg(s ORDER BY s)
+    INTO v_already_present
+  FROM unnest(v_new_slugs) AS s
+  WHERE s = ANY (v_actual_current);
 
-  IF array_length(v_already_present, 1) IS NOT NULL THEN
+  IF v_already_present IS NOT NULL THEN
     RAISE EXCEPTION
       'gate4a_app_events.new_types_already_present: new event types already in CHECK (double-apply?): %',
       v_already_present;
@@ -134,35 +143,39 @@ ALTER TABLE public.app_events
   ]));
 
 -- ---------------------------------------------------------------------------
--- Phase C — Post-flight assertions (incl. accept/reject probe inside SAVEPOINT)
+-- Phase C — Post-flight: exact-set validation of NEW CHECK. No inserts.
 -- ---------------------------------------------------------------------------
 DO $aec_post$
 DECLARE
-  v_count           int;
-  v_def             text;
-  v_expected_all    text[] := ARRAY[
-    'storage.upload_init','storage.signed_url_issued','storage.upload_validated',
-    'storage.delete','storage.cleanup_temp',
-    'contact.created','contact.updated','contact.trashed','contact.restored',
-    'customer.created','customer.updated','customer.status_changed',
-    'customer.assigned','customer.trashed','customer.restored',
-    'customer_request.created','customer_request.updated',
-    'customer_request.visibility_changed','customer_request.status_changed',
-    'customer_request.trashed','customer_request.restored',
-    'customer_request.areas_set','customer_request.features_set',
-    'customer_request.vocab_set'
-  ];
-  v_allowed_cr      text[] := ARRAY[
-    'customer_request.created','customer_request.updated',
-    'customer_request.visibility_changed','customer_request.status_changed',
-    'customer_request.trashed','customer_request.restored',
-    'customer_request.areas_set','customer_request.features_set',
-    'customer_request.vocab_set'
-  ];
-  v_missing         text[] := ARRAY[]::text[];
-  v_unexpected_cr   text[] := ARRAY[]::text[];
-  s                 text;
-  v_probe_ok        boolean;
+  v_count          int;
+  v_def            text;
+  v_expected_all   text[] := ARRAY[
+    'contact.created',
+    'contact.restored',
+    'contact.trashed',
+    'contact.updated',
+    'customer.assigned',
+    'customer.created',
+    'customer.restored',
+    'customer.status_changed',
+    'customer.trashed',
+    'customer.updated',
+    'customer_request.areas_set',
+    'customer_request.created',
+    'customer_request.features_set',
+    'customer_request.restored',
+    'customer_request.status_changed',
+    'customer_request.trashed',
+    'customer_request.updated',
+    'customer_request.visibility_changed',
+    'customer_request.vocab_set',
+    'storage.cleanup_temp',
+    'storage.delete',
+    'storage.signed_url_issued',
+    'storage.upload_init',
+    'storage.upload_validated'
+  ];  -- sorted ASC, exactly 24
+  v_actual_all     text[];
 BEGIN
   SELECT count(*), max(pg_get_constraintdef(c.oid))
     INTO v_count, v_def
@@ -180,71 +193,21 @@ BEGIN
       v_count, v_def;
   END IF;
 
-  FOREACH s IN ARRAY v_expected_all LOOP
-    IF position(quote_literal(s) IN v_def) = 0 THEN
-      v_missing := v_missing || s;
-    END IF;
-  END LOOP;
+  SELECT array_agg(DISTINCT m[1] ORDER BY m[1])
+    INTO v_actual_all
+  FROM regexp_matches(v_def, '''([^'']+)''', 'g') AS m;
 
-  IF array_length(v_missing, 1) IS NOT NULL THEN
+  IF v_actual_all IS DISTINCT FROM v_expected_all THEN
     RAISE EXCEPTION
-      'gate4a_app_events.post_missing_slugs: new CHECK missing expected slugs: %; def=%',
-      v_missing, v_def;
+      'gate4a_app_events.post_set_drift: resulting CHECK event type set does not match target 24-element set. expected=%, actual=%, def=%',
+      v_expected_all, v_actual_all, v_def;
   END IF;
-
-  -- Guard: no stray customer_request.* outside the approved 9.
-  FOR s IN
-    SELECT m[1]
-    FROM regexp_matches(v_def, '''(customer_request\.[a-z_]+)''', 'g') AS m
-  LOOP
-    IF NOT (s = ANY (v_allowed_cr)) THEN
-      v_unexpected_cr := v_unexpected_cr || s;
-    END IF;
-  END LOOP;
-
-  IF array_length(v_unexpected_cr, 1) IS NOT NULL THEN
-    RAISE EXCEPTION
-      'gate4a_app_events.post_unexpected_customer_request_slug: stray customer_request.* slug(s) in CHECK: %',
-      v_unexpected_cr;
-  END IF;
-
-  -- Accept/reject probe inside a savepoint so no row survives.
-  -- NOTE: This is intentionally minimal; full RLS / metadata enforcement
-  -- belongs to the future RPC PR. We only verify the CHECK accepts a new
-  -- slug and rejects an obviously invalid one.
-  BEGIN
-    SAVEPOINT aec_probe;
-    BEGIN
-      INSERT INTO public.app_events (event_type, metadata)
-      VALUES ('customer_request.created', '{}'::jsonb);
-      v_probe_ok := true;
-    EXCEPTION WHEN check_violation THEN
-      v_probe_ok := false;
-    END;
-    ROLLBACK TO SAVEPOINT aec_probe;
-    IF NOT v_probe_ok THEN
-      RAISE EXCEPTION
-        'gate4a_app_events.post_probe_accept_failed: customer_request.created rejected by new CHECK';
-    END IF;
-
-    SAVEPOINT aec_probe2;
-    BEGIN
-      INSERT INTO public.app_events (event_type, metadata)
-      VALUES ('gate4a_app_events.__probe_invalid__', '{}'::jsonb);
-      v_probe_ok := true;
-    EXCEPTION WHEN check_violation THEN
-      v_probe_ok := false;
-    END;
-    ROLLBACK TO SAVEPOINT aec_probe2;
-    IF v_probe_ok THEN
-      RAISE EXCEPTION
-        'gate4a_app_events.post_probe_reject_failed: invalid event_type was accepted by new CHECK';
-    END IF;
-  END;
 END;
 $aec_post$;
 
 COMMIT;
 
 -- End of Gate 4A app_events CHECK migration (review-only).
--- No event rows persisted. No RLS/grants change. No RPC. No UI.
+-- No INSERT, no SAVEPOINT, no ROLLBACK TO SAVEPOINT. No row persisted.
+-- No sequence advanced. No RLS/grants/function/view/trigger changed.
+-- Accept/reject behavior is validated by the post-apply test suite.

@@ -7,20 +7,24 @@ No RPC, no UI, no Gate 4B / Memory / Activities work.
 
 Extend `public.app_events_event_type_check` to accept the 9 Gate 4A
 `customer_request.*` event types so that a later PR can implement RPCs that
-emit those events. **This PR does not emit any events** and does not change
-RLS, grants, or any other object.
+emit those events. **This PR does not emit any events**, performs **zero
+inserts**, advances **no sequences**, and does not change RLS, grants, or any
+other object.
 
 ## Scope
 
 - Single hardened named-CHECK replacement on `public.app_events`.
 - Preserves every existing event type.
 - Adds exactly 9 new event types (no more, no less).
-- No row inserts, no RLS/grants change, no view, no function, no trigger.
+- **No row inserts**, no RLS/grants change, no view, no function, no trigger.
+- **No `SAVEPOINT` / `ROLLBACK TO SAVEPOINT`** in the migration.
 - No client write path. No UI.
+- Accept/reject behavior is validated by the **post-apply test suite**
+  (`0051_gate4a_app_events_tests.md`, section AE-B), not by migration logic.
 
 ## Current vs. target event type set
 
-### Current (15) — from live DB introspection
+### Current (15) — exact baseline (must match exactly)
 
 ```
 storage.upload_init
@@ -54,45 +58,56 @@ customer_request.features_set
 customer_request.vocab_set
 ```
 
-### Target (24) — strict union of the two sets above
+### Target (24) — exact union (must match exactly)
 
-Existing 15 ∪ new 9. No removals. No renames. No reordering of semantics.
+Existing 15 ∪ new 9. No removals. No renames. No extras.
 
 ## Approach
 
-Hardened named-CHECK replacement (same pattern as previous gates):
+Hardened named-CHECK replacement (same pattern as previous gates), with
+**exact-set** validation in Phase A and Phase C and **no inserts**:
 
-1. **Phase A — Pre-flight assertions** (single `DO $aec_pre$ ... END; $aec_pre$;` block).
-   - Exactly one CHECK constraint named `app_events_event_type_check` exists on
-     `public.app_events`, `contype='c'`. Otherwise abort with
+1. **Phase A — Pre-flight exact-set validation** (`DO $aec_pre$ ... END; $aec_pre$;`).
+   - Exactly one CHECK named `app_events_event_type_check` exists on
+     `public.app_events` (`contype='c'`). Otherwise abort with
      `gate4a_app_events.check_missing_or_ambiguous`.
-   - The current definition contains every one of the 15 expected current
-     event types (string-presence check against `pg_get_constraintdef`).
-     Otherwise abort with `gate4a_app_events.current_set_drift`
-     reporting the missing slugs.
-   - None of the 9 new `customer_request.*` slugs already appear in the
-     definition (defensive — protects against double-apply on a hand-patched
-     DB). Otherwise abort with `gate4a_app_events.new_types_already_present`.
+   - Parse `pg_get_constraintdef(...)` by extracting every single-quoted
+     literal via `regexp_matches(def, '''([^'']+)''', 'g')`, dedupe and sort
+     (`array_agg(DISTINCT ... ORDER BY ...)`), and compare with
+     `IS DISTINCT FROM` to the expected sorted 15-element baseline. Any
+     missing **or extra** slug aborts with
+     `gate4a_app_events.current_set_drift`.
+   - Double-apply guard: none of the 9 new `customer_request.*` slugs may
+     already appear in the parsed set. Otherwise abort with
+     `gate4a_app_events.new_types_already_present`.
 
 2. **Phase B — Replace the CHECK in place**.
    - `ALTER TABLE public.app_events DROP CONSTRAINT app_events_event_type_check;`
    - `ALTER TABLE public.app_events ADD CONSTRAINT app_events_event_type_check CHECK (event_type = ANY (ARRAY[ <24 slugs> ]));`
-   - Constraint **name is preserved** so future migrations can keep relying on
-     it.
+   - Constraint **name is preserved**.
 
-3. **Phase C — Post-flight assertions** (`DO $aec_post$ ... END; $aec_post$;`).
+3. **Phase C — Post-flight exact-set validation** (`DO $aec_post$ ... END; $aec_post$;`).
    - Exactly one CHECK named `app_events_event_type_check` exists.
-   - Definition contains all 24 expected slugs (15 existing + 9 new).
-   - Definition contains no `customer_request.*` slug outside the approved 9
-     (defensive — protects against typos).
-   - A probe `INSERT ... RETURNING ... ; ROLLBACK TO SAVEPOINT` confirms one
-     of the new slugs is accepted and an obviously-invalid slug
-     (`'gate4a_app_events.__probe_invalid__'`) is rejected. The savepoint
-     guarantees no row survives the migration.
+   - Parse the new definition the same way and compare with
+     `IS DISTINCT FROM` to the expected sorted 24-element target set. Any
+     missing **or extra** slug (including any stray `customer_request.*`
+     typo) aborts with `gate4a_app_events.post_set_drift`.
+   - **No probe inserts. No savepoints.** Accept/reject behavior is covered
+     by post-apply tests AE-B1..AE-B5 in `0051`.
 
 Whole migration runs inside a single transaction (`BEGIN ... COMMIT`).
 `DO` blocks use `END;` before the dollar-quote terminator (Gate 4A seed
 parse lesson applied).
+
+## Side-effect guarantees
+
+- `0050` contains **zero** `INSERT INTO public.app_events`.
+- `0050` contains **zero** `SAVEPOINT` and **zero** `ROLLBACK TO SAVEPOINT`.
+- `public.app_events` row count is unchanged by the migration.
+- No `app_events` sequence is advanced by the migration.
+- No event row is emitted.
+- No change to RLS, grants, functions, views, or triggers.
+- No RPC, UI, Gate 4B, Memory, or Activities work.
 
 ## Out of scope
 
@@ -111,22 +126,22 @@ parse lesson applied).
 ## Files
 
 - `0050_gate4a_app_events_check.sql` — the review-only SQL.
-- `0051_gate4a_app_events_tests.md` — test matrix.
+- `0051_gate4a_app_events_tests.md` — test matrix (incl. post-apply
+  accept/reject tests).
 
 ## Typed errors
 
 | Code | Phase | Meaning |
 |---|---|---|
 | `gate4a_app_events.check_missing_or_ambiguous` | A | `app_events_event_type_check` count ≠ 1 on `public.app_events`. |
-| `gate4a_app_events.current_set_drift` | A | One or more of the 15 expected current event types is not present in the existing CHECK definition. |
+| `gate4a_app_events.current_set_drift` | A | Existing CHECK event type set does not exactly match the expected 15-element baseline (missing or extra slugs). |
 | `gate4a_app_events.new_types_already_present` | A | One or more of the 9 new `customer_request.*` slugs already appears in the existing CHECK (double-apply guard). |
 | `gate4a_app_events.post_check_missing_or_ambiguous` | C | After replacement, expected named CHECK does not appear exactly once. |
-| `gate4a_app_events.post_missing_slugs` | C | One or more of the 24 expected target slugs is not present in the new definition. |
-| `gate4a_app_events.post_unexpected_customer_request_slug` | C | A `customer_request.*` slug outside the approved 9 leaked into the definition. |
-| `gate4a_app_events.post_probe_accept_failed` | C | Insert of a known-good `customer_request.created` probe row was rejected. |
-| `gate4a_app_events.post_probe_reject_failed` | C | Insert of an obviously-invalid `event_type` was accepted. |
+| `gate4a_app_events.post_set_drift` | C | Resulting CHECK event type set does not exactly match the target 24-element set (missing or extra slugs, including stray `customer_request.*` typos). |
 
-## Readiness for Codex review
+## Readiness for Codex re-review
 
-Plan, SQL outline, and tests are review-only. No DB writes, no migration file
-copy, no client-side change. Ready for Codex review before any apply.
+Plan, SQL, and tests are review-only and updated per Codex feedback:
+inserts/savepoints removed from the migration, exact-set parsing/assertion
+in both Phase A and Phase C, accept/reject behavior moved to post-apply
+tests. No DB writes, no migration file copy, no client-side change.
