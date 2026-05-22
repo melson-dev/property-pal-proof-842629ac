@@ -27,9 +27,39 @@ Memory, no Activities.
 | `0054_gate4a_rpc_core_status_visibility_trash_restore.sql` | `..._request_set_status`, `..._request_set_visibility`, `..._request_trash`, `..._request_restore`. |
 | `0055_gate4a_rpc_core_set_prefs.sql` | `..._request_set_areas`, `..._request_set_features`, `..._request_set_vocab_purposes`, `..._request_set_vocab_property_types`, `..._request_set_vocab_room_counts`, `..._request_set_vocab_floor_prefs`, `..._request_set_vocab_building_age_prefs`. |
 | `0056_gate4a_rpc_public_wrappers.sql` | `public.server_gate4a_*` wrappers + `public.server_gate4a_request_default_list`. **Each wrapper is immediately REVOKEd from `public, anon, authenticated` and GRANTed EXECUTE to `service_role` in the same file, directly after CREATE.** |
-| `0057_gate4a_rpc_grants_and_invariants.sql` | Idempotent re-REVOKE/re-GRANT + apply-time `DO` invariant block. If 0057 fails to apply, wrappers remain locked down because 0056 already revoked them. |
+| `0057_gate4a_rpc_grants_and_invariants.sql` | Idempotent re-REVOKE/re-GRANT + apply-time `DO` invariant block (exact wrapper-name set, exact private-core-name set, Gate 1 membership helper signature via `to_regprocedure`, catalog-based SECURITY DEFINER + `search_path=''` check, sentinel-metadata contract). |
 | `0058_gate4a_rpc_tests.md` | Static + runtime test matrix. |
 | `0059_gate4a_server_function_contracts.md` | TS server function contracts that will consume these RPCs (no code). |
+| `0060_gate4a_area_weight_check.sql` | DB-level backstop: NAMED CHECK `customer_request_areas_preferred_weight_range_chk` on `weight BETWEEN 0 AND 100`. Idempotent (skips if constraint already exists; asserts existing definition matches). |
+
+## Atomic apply contract (CRITICAL)
+
+**0052..0057 must be applied atomically as a single transaction.** Partial
+install of the `public.server_gate4a_*` wrapper surface is NOT acceptable
+under any circumstance. Two acceptable apply shapes:
+
+1. **Preferred — one consolidated migration.** Concatenate 0052..0057 into
+   one `supabase/migrations/<ts>_gate4a_rpc.sql` file wrapped in a single
+   outer `BEGIN; ... COMMIT;` (this matches how prior gates were applied,
+   e.g. Gate 3 0027/0028). The per-file `BEGIN/COMMIT` markers in
+   0052..0057 are stripped during consolidation so the whole pack runs in
+   one transaction.
+2. **Acceptable fallback — separate files + abort-on-error.** Keep
+   0052..0057 as six separate migration files (each already wrapped in
+   its own `BEGIN; ... COMMIT;`) and run them under a wrapper that aborts
+   on the first error (e.g. `psql --single-transaction
+   --variable=ON_ERROR_STOP=1`). This still gives all-or-nothing semantics
+   because the wrapper opens an outer transaction.
+
+`0060_gate4a_area_weight_check.sql` may be applied either inside the same
+consolidated migration or as a follow-up; it has no ordering dependency
+on the wrapper surface.
+
+If the apply fails mid-way, the immediate-revoke pattern in 0056 (each
+wrapper is REVOKEd / GRANTed to `service_role` directly after `CREATE`)
+already guarantees that any wrapper that DID make it into `pg_proc`
+before the failure has no client-facing grant. The atomic-apply rule
+above is the second line of defense.
 
 ## Architectural rules (locked from rpc planning pack)
 
