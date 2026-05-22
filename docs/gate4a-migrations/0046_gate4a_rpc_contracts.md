@@ -30,11 +30,12 @@ revoked from `PUBLIC`, `anon`, `authenticated`.
    from 0042 are the backstop).
 7. **Trash/restore preserve state.**
    - `trash` sets `deleted_at = now()`, `deleted_by = _actor_user_id`,
-     `purge_after = now() + interval '<workspace policy>'`. Does NOT touch
-     `status_term_id`.
+     `purge_after = now() + interval '30 days'` (Gate 4A fixed horizon).
+     Does NOT touch `status_term_id`.
    - `restore` clears `deleted_at`, `deleted_by`, `purge_after`. Does NOT
      touch `status_term_id` — the previous status is preserved automatically
-     because it was never modified.
+     because it was never modified. T-RST / T-RPC tests assert the 30-day
+     horizon and that all three trash fields are cleared on restore.
 
 ## Create
 
@@ -100,8 +101,9 @@ Body:
 
 - Load row; owner only.
 - Already trashed → no-op (idempotent), return current state.
-- Set `deleted_at = now()`, `deleted_by = _actor_user_id`, `purge_after`
-  per workspace policy. Do NOT change `status_term_id`.
+- Set `deleted_at = now()`, `deleted_by = _actor_user_id`,
+  `purge_after = now() + interval '30 days'` (Gate 4A fixed horizon). Do
+  NOT change `status_term_id`.
 - Emit `customer_request.trashed` with `request_id`, `customer_id`,
   `trash_reason`.
 
