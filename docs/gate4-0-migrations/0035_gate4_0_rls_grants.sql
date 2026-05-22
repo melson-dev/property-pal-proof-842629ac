@@ -88,11 +88,23 @@ REVOKE ALL ON public.areas             FROM anon;
 REVOKE ALL ON public.vocabulary_terms  FROM anon;
 REVOKE ALL ON public.feature_tag       FROM anon;
 
+-- Explicit defense-in-depth: even if a future default-privilege grant
+-- or a Supabase template tries to add table-level INSERT/UPDATE/DELETE
+-- to PUBLIC / anon / authenticated, these REVOKE statements ensure
+-- end-user roles cannot mutate vocabulary tables directly. Writes
+-- must go through service-role admin RPCs.
+REVOKE INSERT, UPDATE, DELETE ON public.areas
+  FROM public, anon, authenticated;
+REVOKE INSERT, UPDATE, DELETE ON public.vocabulary_terms
+  FROM public, anon, authenticated;
+REVOKE INSERT, UPDATE, DELETE ON public.feature_tag
+  FROM public, anon, authenticated;
+
 -- service_role is the implicit writer; no explicit grant is needed
 -- because it bypasses RLS and already has table privileges via the
 -- Supabase default grant pattern. Admin write RPCs (drafted in the
--- seed PR, not in 4-0) run as SECURITY DEFINER with the
--- is_platform_admin actor check.
+-- seed PR, not in 4-0) run as SECURITY DEFINER and verify the actor
+-- with private._internal_is_platform_admin(_actor_user_id).
 
 COMMIT;
 
