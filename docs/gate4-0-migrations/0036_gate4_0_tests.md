@@ -87,10 +87,14 @@ client). No production data is touched.
 ## Implementation split
 
 - **Vitest** (`src/lib/tests/gate4-0-vocab.test.ts`, new):
-  V-3..V-8, V-9..V-18, V-A1..V-W2, V-E1, V-E2 (typed clients).
+  V-3..V-8, V-9..V-18, V-A1..V-W2, V-E1, V-E2, V-H1..V-H8 (typed
+  clients + `pg_catalog` introspection via service-role).
 - **`psql` parseability smoke** (`supabase/tests/gate4-0-shape.sql`,
   new): V-1, V-2, V-3..V-7 (shape only), V-A1/V-W2 (presence of
-  policies and grants).
+  policies and grants), V-H1..V-H7 (introspection-only shape).
+- **Static `rg` scan** (CI step, no Vitest needed): V-H4 (no
+  `FORCE ROW LEVEL SECURITY` in `docs/gate4-0-migrations/`), V-H9
+  (seed manifest references the private helper, not a public wrapper).
 - **Seed PR tests** (separate PR after 4-0 merges): V-S1, V-S2.
 
 ---
