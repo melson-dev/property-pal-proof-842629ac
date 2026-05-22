@@ -9,16 +9,23 @@ constrain decisions made now.
 
 All names below are proposals. Final names are locked at SQL gate, not here.
 
-> **Revision r2 — Codex clarifications applied.** Material changes:
-> visibility enum reduced to `private | workspace` for Gate 4; `workspace`
-> grants read-only (no edit); Talep is owner-private even when linked to a
-> workspace-readable customer; matcher must not leak existence/counts/scores
-> of inaccessible rows; vocabulary split into stable enums vs. mutable
-> lookup tables (`areas`, `feature_tag` are tables, not enums); explicit
-> ownership-at-create rule and re-derive-from-row rule for mutations;
-> full access matrix added; UI honesty note added; test matrix expanded.
-> Sections changed: §1, §2.1–2.2, §2.6, §3.1–3.2, §3.4, §3.8, §4, §5, §7,
-> §8, plus new §4.1 (access matrix) and §4.2 (UI honesty).
+> **Revision r3 — open decisions locked.** All §12 open questions now
+> resolved (see §12 for the locked state). Highlights: no separate
+> `portfolios` entity in Gate 4B (one record); `areas` seed at
+> country/province/district only (no mahalle, no PostGIS); `feature_tag`
+> references by uuid with indexed slug for UX/import; single embedded
+> malik in v1; no FX in Gate 4 (same-currency matching only, no FX
+> snapshot); locked v1 completeness allow-list; Customer Memory =
+> structured slots + `ai_summary`, no free-text journal (free-form notes
+> deferred to Gate 5 Activities); generic `resource_shares` table,
+> `resource_type='property'` only in v1; rate-limit posture documented
+> but not enforced for CRUD in Gate 4; dedicated
+> `docs/gate4-security/event-metadata-allowlist.md` owns the
+> `app_events.metadata` allow-list. Sections changed by r3: §3.1, §3.5,
+> §6, §7, §11, §12. Earlier r2 changes (visibility scope, read-only
+> workspace grant, Talep privacy, matcher no-leak, vocabulary split,
+> ownership/re-derive rules, access matrix, UI honesty, expanded test
+> matrix) remain in effect.
 
 ---
 
@@ -214,8 +221,10 @@ lookup tables. Drift is the #1 matching risk. Mitigations:
   values: `private`, `workspace`. `shared_link` / `public` are
   future-state only and are **not** added to the enum until a dedicated
   gate justifies them. See §1.A.
-- `portfolio_id uuid null` — optional grouping (a property may belong to
-  a portfolio collection owned by the same `owner_user_id`).
+- **No `portfolio_id` column in Gate 4B v1.** Decision locked r3: a
+  property *is* its own portfolio for now. Grouping/collections are
+  deferred to a later gate. This drops one column, one FK, and
+  removes any "portfolio owner vs property owner" ambiguity from v1.
 - `created_at`, `updated_at`, `deleted_at`, `deleted_reason`.
 
 ### 3.2 Privacy model (the hard rule)
@@ -270,15 +279,25 @@ lookup tables. Drift is the #1 matching risk. Mitigations:
 - If multi-malik becomes a real need, promote to `property_owners` in a
   later gate; the v1 single-malik shape does not block that migration.
 
-### 3.5 Missing-information contract
-- `completeness_score smallint` (computed in the RPC at write
-  time, not via a generated column — keeps logic versionable).
-- Fields contributing to completeness are an explicit allow-list, not
-  "every column". Initial list: `op_type, property_type, room_count,
-  area_id, price, currency, gross_sqm, feature_ids (non-empty),
-  malik_phone_e164`.
-- Matching engine downweights low-completeness properties; it does not
-  exclude them.
+### 3.5 Missing-information contract — locked v1 completeness allow-list
+- `completeness_score smallint` (computed in the RPC at write time, not
+  via a generated column — keeps logic versionable).
+- **Locked v1 allow-list (r3).** Exactly these fields contribute to the
+  v1 score. Adding or removing a field is a new release, not a runtime
+  toggle:
+  1. `op_type` (required) — 1 pt
+  2. `property_type` (required) — 1 pt
+  3. `room_count` (required unless `property_type` ∈ {`land`,`shop`,`office`}) — 1 pt
+  4. `area_id` (required) — 1 pt
+  5. `price` + `currency` together — 1 pt
+  6. `gross_sqm` — 1 pt
+  7. `feature_ids` non-empty — 1 pt
+  8. `malik_phone_e164` — 1 pt
+  Score is the count of satisfied items (0–8), stored as smallint.
+- The matching engine downweights low-completeness properties; it does
+  not exclude them. Threshold tuning is engine-side, not schema-side.
+- Future gates may extend the allow-list, but Gate 4 ships the list
+  above and only that list.
 
 ### 3.6 Matching-ready fields — explicit alignment with Talep
 | Talep field                  | Property field            | Match style       |
@@ -286,7 +305,7 @@ lookup tables. Drift is the #1 matching risk. Mitigations:
 | `op_type`                    | `op_type`                 | hard equal        |
 | `property_type`              | `property_type`           | hard equal        |
 | `room_count[]`               | `room_count`              | membership        |
-| `budget_min..max + currency` | `price + currency`        | range, FX-aware   |
+| `budget_min..max + currency` | `price + currency`        | range, **same-currency only in Gate 4 (locked r3 — no FX)**; cross-currency pairs surfaced as "not directly comparable" |
 | `preferred_area_ids[]`       | `area_id` (and ancestors) | hierarchy match   |
 | `unwanted_area_ids[]`        | `area_id` (and ancestors) | hard exclude      |
 | `must_have_feature_ids[]`    | `feature_ids[]`           | subset            |
@@ -431,14 +450,21 @@ Notes:
 ## 6. Notes / Memory boundary
 
 - **Forbidden in Gate 4A/4B**: no `notes text`, no `description text`,
-  no `internal_comment text` on `contacts`, `customers`, `customer_requests`,
-  `properties`, or `portfolios`.
+  no `internal_comment text` on `contacts`, `customers`,
+  `customer_requests`, or `properties`. (No `portfolios` table exists in
+  Gate 4B per §3.1 r3 lock.)
 - **Gate 4C (later, separate plan)** introduces:
-  - `customer_memory` — append-only structured slots
+  - `customer_memory` — structured slots only
     (e.g. `motivation`, `objections`, `decision_makers`, `timeline_notes`)
-    plus an `ai_summary text` field.
+    plus a single `ai_summary text` field.
   - `property_memory` — same shape (e.g. `seller_motivation`,
     `negotiation_history`, `viewing_notes`, `ai_summary`).
+- **No free-text journal / raw notes column in 4C (locked r3).** A
+  free-form running journal is explicitly not a Gate 4C feature.
+- Free-form activity notes (call logs, meeting notes, owner-written
+  narrative bound to a single interaction) belong in **Gate 5
+  Activities**, which will define its own safety/visibility model and
+  its own PII allow-list. They do not get a back-door into 4A/4B/4C.
 - Memory tables inherit the **same** owner-private RLS as their parent
   row. Workspace membership alone does not read another owner's memory.
 - `ai_summary` is generated server-side, never accepts client-supplied
@@ -453,9 +479,13 @@ Notes:
     `shared` value will be added in 4D when `resource_shares` exists.
     No "reserved but unused" values are added now, to avoid the
     appearance that a code path treats `shared` as live.
-  - `resource_shares` table will key on `(resource_type, resource_id,
-    shared_with_email)`. Both `customer_requests` and `properties` are
-    valid `resource_type` values from day one of 4D.
+  - **Generic `resource_shares` table (locked r3).** Single table keyed
+    on `(resource_type, resource_id, shared_with_email)`. RLS is
+    expressed via helper functions per `resource_type`.
+  - **v1 scope of `resource_shares`: `resource_type='property'` only.**
+    Talep sharing is deferred. A per-type `property_shares` table is
+    **not** created; if Codex later objects to the generic shape, we
+    revisit.
   - `permission`: `view | edit`. `status`: `pending | accepted | revoked`.
 - Deferred until 4D scope opens:
   - share-by-email UX,
@@ -464,6 +494,10 @@ Notes:
   - email notification on share,
   - share preview field allow-lists (must explicitly exclude all PII
     listed in §3.4).
+- **Rate limits (locked r3):** Gate 4 CRUD on requests/properties does
+  not need heavy rate limits yet; document the posture in the RPC docs
+  but enforce only basic abuse guards. **`share.create` and any AI call
+  must be rate-limited** when 4D and the AI gates ship.
 - **Never** in Gate 4 or 4D: public share links, unauthenticated read
   URLs. A future public-listing gate is a separate decision.
 
@@ -596,11 +630,11 @@ If timeline pressure forces a merge, merge **4-0 + 4A**, never 4A + 4B.
 - **R7 Free-text re-introduction** — every gate review must reject any
   `notes`/`description`/`comment text` field added to 4A/4B tables.
   Memory tables (4C) are the only sanctioned place for narrative.
-- **R8 Currency / FX** — budget vs price comparisons across currencies
-  need a server-side FX snapshot or matching is wrong. Decide before 4-0
-  closes whether FX is "convert at match time" or "store normalized
-  amount". Recommendation: store original `(amount, currency)` and let
-  the matcher compute FX from a daily snapshot table.
+- **R8 Currency / FX (resolved r3)** — Gate 4 does **not** do live FX.
+  Currency is stored as entered. Rule-based matching compares same
+  currency only; cross-currency pairs are surfaced as "not directly
+  comparable" rather than scored against a snapshot. No FX snapshot
+  table is created in Gate 4. Re-opens when a future gate justifies it.
 - **R9 Workspace-id spoofing on update** — caller-supplied `workspace_id`
   on mutating RPCs is an authorization bypass risk if used for the auth
   check. Mitigation: §2.6 / §3.8 re-derive rule, plus tests T13.
@@ -614,64 +648,43 @@ If timeline pressure forces a merge, merge **4-0 + 4A**, never 4A + 4B.
 
 ---
 
-## 12. Open questions (need user decision before Gate 4-0 SQL plan begins)
+## 12. Open questions — all resolved (r3)
 
-Resolved by this revision:
-- ~~Visibility enum scope~~ → `private | workspace` only in Gate 4.
-- ~~Enum vs lookup table for `areas` and `feature_tag`~~ → both are
-  mutable lookup tables (§1.B).
-- ~~Ownership-at-create enforcement~~ → required (§2.1, §3.1, T12).
-- ~~Existing-row mutation authorization source~~ → derive from row, not
-  caller (§2.6, §3.8, T13).
-- ~~Matcher leakage rules~~ → no counts/snippets/scores/hints over
-  inaccessible rows (§5, M4–M6).
+All previously-open items are now locked. Recorded here for traceability;
+the body of the doc has been updated to reflect each lock.
 
-Still open:
-1. **`portfolios` in 4B or 4D?** A portfolio is a personal collection.
-   It's small and natural to ship with 4B, but it adds one more table
-   to the gate. Default recommendation: ship in 4B.
-2. **`areas` seed**: seed an opinionated TR province + district set at
-   4-0 close, or start empty? Recommendation: seed province + district.
-3. **`feature_tag` reference style**: store by `uuid` or by stable
-   `slug`? UUIDs are safer against rename; slugs are more debuggable.
-   Recommendation: UUID columns + indexed slug for human use.
-4. **Multi-malik in v1**: confirm single embedded malik is acceptable.
-5. **FX policy**: snapshot table vs convert-at-match. (See R8.)
-6. **Completeness scoring**: lock the v1 allow-list (§3.5) or let it
-   evolve per release?
-7. **Customer Memory shape (4C)**: structured slots vs single `ai_summary`
-   + raw text journal? Affects whether 4A's "no notes" rule is sustainable.
-8. **`resource_shares` naming**: generic `resource_shares` (one table,
-   `resource_type` column) vs per-type (`property_shares`,
-   `request_shares`). Generic is cheaper; per-type is easier to RLS.
-   Recommendation: generic, with RLS expressed via helper functions.
-9. **Rate limits**: do property create / request create need rate limits
-   in the RPC (Gate 2 pattern) from day one?
-10. **App-events PII allow-list ownership**: this doc, or a dedicated
-    `docs/gate4-security/event-metadata-allowlist.md`? Recommendation:
-    dedicated doc landed in Gate 4-0 alongside the metadata CHECK.
+| # | Question | Locked decision |
+|---|---|---|
+| 1 | `portfolios` in 4B or 4D? | **Neither in Gate 4.** No separate portfolio entity; a property is its own portfolio for now (§3.1). Collections deferred. |
+| 2 | `areas` seed strategy | **Mutable hierarchical table.** Seed at country / province / district. Mahalle/neighborhood added later or manually. **No map, no PostGIS.** (§1.B) |
+| 3 | `feature_tag` reference style | **UUID FK internally, indexed `slug` kept for stable UI/import use.** Slug is **not** the only primary reference. (§1.B) |
+| 4 | Multi-malik in v1 | **Single embedded malik only.** Multi-owner deferred. (§3.4) |
+| 5 | FX policy | **No live FX in Gate 4.** Currency stored as entered. Rule-based matching is same-currency only; cross-currency pairs are "not directly comparable". No FX snapshot table. (R8, §3.6 note) |
+| 6 | Completeness scoring | **Locked v1 allow-list (8 items, §3.5).** May evolve in later releases, never dynamically during Gate 4. |
+| 7 | Customer Memory shape (4C) | **Structured slots + single `ai_summary`.** No raw free-text journal. Free-form activity notes belong in Gate 5 Activities with its own safety model. (§6) |
+| 8 | `resource_shares` naming | **Generic `resource_shares` table.** v1 supports `resource_type='property'` only. No `property_shares` per-type table unless Codex later objects. (§7) |
+| 9 | Rate limits on CRUD | **Documented posture, not enforced for Gate 4 CRUD.** `share.create` (4D) and AI calls (Gate 8/9) **must** be rate-limited when they ship. (§7) |
+| 10 | `app_events` PII allow-list ownership | **Dedicated doc:** `docs/gate4-security/event-metadata-allowlist.md`. Created alongside this revision; populated during Gate 4-0 SQL plan. |
 
 ---
 
 ## 13. Readiness for Gate 4-0 review-only SQL planning
 
-With this revision, the planning pack is ready to feed a Gate 4-0
-**review-only SQL plan** (no migrations, no schema changes yet). That
-next document should cover:
+With r3, every blocking decision is locked. The Gate 4-0 review-only
+SQL plan (`docs/gate4-0-sql-plan/README.md`) covers:
 
-- `CREATE TYPE` statements for §1.A enums (drafted, not executed).
-- `CREATE TABLE` shapes for `areas` and `feature_tag` (drafted,
-  including RLS sketch and admin-only write rule).
-- `app_events` metadata allow-list per planned event type, with the
-  forbidden-keys list from §3.4 and §8 (A1–A3) reflected as test
-  scaffolding.
-- Helper function shapes (`current_user_is_workspace_member`,
-  `current_user_is_active_member_of`) reused from Gate 1–3 where
-  possible.
-- Open questions §12 still outstanding by 4-0 SQL plan time.
+- `CREATE TYPE` drafts for §1.A enums.
+- `CREATE TABLE` drafts for `areas` and `feature_tag` (§1.B), including
+  RLS sketch and admin-only-write rule.
+- Helper-function reuse from Gate 1–3
+  (`current_user_is_workspace_member`, etc.).
+- Drift-control test scaffolding.
+- Seed strategy for `areas` (country/province/district) and an initial
+  `feature_tag` catalog.
+- An explicit "not in this gate" section: no Talep table, no Property
+  table, no malik fields, no `app_events.metadata` CHECK (the
+  allow-list doc lands here but the CHECK lands with Gate 4A/4B).
 
-User must answer the remaining items in §12 before the Gate 4-0 SQL
-plan opens. After 4-0 SQL plan is accepted, we open Gate 4A migration
-work.
+After Gate 4-0 SQL plan is accepted, Gate 4A migration work opens.
 
 Stop here. No implementation.
