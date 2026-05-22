@@ -71,32 +71,38 @@ This mirrors the Gate 3 `server_gate3_*` / `_internal_gate3_*` split. Reasons:
 ### Authorization model
 
 Every mutation RPC accepts an **explicit** `_actor_user_id uuid`. The RPC
-**never** calls `auth.uid()` for end-user authz. (`auth.uid()` is fine for
-internal Postgres helpers like `current_user_is_workspace_member` only when
-they're being used from RLS at SELECT time, not inside service-role RPCs.)
+**never** calls `auth.uid()` and **never** calls any `public.current_user_*`
+helper.
+
+**Hard server-function rule:** `_actor_user_id` is ALWAYS bound from
+`requireSupabaseAuth` `context.userId`. Server functions never accept or
+forward a client-supplied actor field; Zod schemas never declare an actor
+key. See `server-functions.md` ("Hard rule: actor source") + tests
+G4A-S13 / S14 / X4.
 
 Per-mutation authz contract:
 
-1. **`create`** — derive `workspace_id` from the linked `customers.workspace_id`
-   row (loaded with `FOR UPDATE` on the customer? no — `FOR SHARE` is enough
-   to prevent the customer being soft-deleted concurrently). Authz:
-   `_actor_user_id` must be a workspace member of that workspace (use
-   `private._internal_is_workspace_member(_workspace_id, _actor_user_id)`).
-   Customer must not be soft-deleted at `create` time. `owner_user_id` is
-   set to `_actor_user_id`. `visibility` defaults to `'private'`.
+1. **`create`** — `SELECT workspace_id, deleted_at FROM customers
+   WHERE id=_customer_id FOR SHARE`. Authz:
+   `_actor_user_id` must be a workspace member of `workspace_id`
+   (`private._internal_is_workspace_member`). Customer must not be
+   soft-deleted. `owner_user_id := _actor_user_id`. `visibility` defaults
+   to `'private'`.
 
 2. **Existing-row mutations** (`update`, `set_visibility`, `set_status`,
-   `trash`, `restore`, all `set_areas` / `set_features` / `set_vocab_*`) —
-   load `customer_requests` row by id with `SELECT ... FOR UPDATE`, then:
-   - if `deleted_at IS NOT NULL` and the operation is anything other than
-     `restore`, raise `gate4a.request_in_trash`.
-   - if `owner_user_id <> _actor_user_id`, raise `gate4a.not_owner`.
-   - verify `_actor_user_id` is still a workspace member of the loaded
-     `workspace_id` (defense in depth — user could have been removed since).
-   - **platform admin has NO escape hatch** for CRM data. The RPC does not
-     check `current_user_is_platform_admin()` and does not grant override.
-   - `visibility='workspace'` grants read-only access only. Editing still
-     requires `owner_user_id = _actor_user_id`.
+   `trash`, all `set_areas` / `set_features` / `set_vocab_*`) — load
+   `customer_requests` row by id with `SELECT ... FOR UPDATE`, then:
+   - `deleted_at IS NOT NULL` → `gate4a.request_in_trash`.
+   - `owner_user_id <> _actor_user_id` → `gate4a.not_owner`.
+   - re-verify workspace membership of loaded `workspace_id` (defense in
+     depth).
+   - **No platform-admin escape hatch.**
+   - `visibility='workspace'` grants read-only access only.
+
+3. **`restore`** — owner-only, provided owner is still an active
+   workspace member. Loaded with `SECURITY DEFINER` `FOR UPDATE` because
+   RLS does not expose trashed rows to the client. Clears `deleted_at`,
+   `deleted_by`, `purge_after`; preserves `status_term_id`.
 
 3. **Reads** — handled by existing RLS (`customer_requests_select_owner_private`
    and `customer_requests_select_workspace_visible`). No read RPC needed.
