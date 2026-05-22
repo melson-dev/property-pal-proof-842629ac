@@ -295,4 +295,4 @@ $$;
 revoke all on function public.server_gate4a_request_default_list(uuid, uuid, int, int) from public, anon, authenticated;
 grant execute on function public.server_gate4a_request_default_list(uuid, uuid, int, int) to service_role;
 
-commit;
+-- (no inner COMMIT; consolidated migration owns the single outer txn)
