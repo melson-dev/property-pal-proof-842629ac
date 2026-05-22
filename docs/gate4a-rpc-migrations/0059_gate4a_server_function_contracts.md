@@ -87,17 +87,33 @@ before insert.
 'customer_request.vocab_set':          ['category', 'count'],
 ```
 
-### Sentinel keys (not persisted to `app_events.metadata`)
+### Sentinel keys (NEVER persisted to `app_events.metadata`)
 
-- `no_op: true` — emitted by the SQL layer on visibility/status/update
-  no-ops. The server fn detects this and skips `recordEventBestEffort`
-  entirely. Never written to `app_events`.
-- `slug_redacted: true` (nested under `from_slug` / `to_slug`) — emitted
-  when the slug falls outside the approved set
-  (`open|paused|fulfilled|cancelled`). The server fn collapses any
-  `from_slug`/`to_slug` whose value is an object to the literal sentinel
-  string `'redacted'` (or drops it entirely; final choice locked in the
-  implementation PR, asserted by RPC-S9).
+The SQL DTOs may carry the following transient sentinels. The server
+function MUST detect them and act as described; they are control
+signals between SQL and the server fn, never event metadata.
+
+- `metadata.no_op: true` — emitted by SQL on visibility / status /
+  update no-ops. **Server fn action:** skip `recordEventBestEffort`
+  entirely. **Persistence:** NEVER. Runtime test RPC-S23 asserts
+  zero `app_events` rows have `metadata ? 'no_op'`.
+- `metadata.from_slug.slug_redacted` / `metadata.to_slug.slug_redacted`
+  — historically reserved for unapproved status slugs. Because
+  `set_status` validates the slug against the approved set
+  (`open|paused|fulfilled|cancelled`) at the RPC layer and rejects
+  anything else with `gate4a.status_invalid_slug`, this sentinel
+  **must never appear** in a successful DTO. **Persistence:** NEVER.
+  If a future code path somehow emits it, the server fn drops the
+  entire `from_slug`/`to_slug` key before insert rather than
+  persisting either a redaction object or a sentinel string. Runtime
+  test RPC-S24 asserts zero `app_events` rows contain the
+  `slug_redacted` key under either slug field.
+
+`customer_request.status_changed` event metadata, after server-fn
+filtering, contains only:
+- `from_slug` — JSON scalar string ∈ `{open, paused, fulfilled, cancelled}`
+- `to_slug`   — JSON scalar string ∈ `{open, paused, fulfilled, cancelled}`
+Asserted by RPC-S25.
 
 ### Value-level invariants (asserted by RPC-S8 / RPC-S9)
 
