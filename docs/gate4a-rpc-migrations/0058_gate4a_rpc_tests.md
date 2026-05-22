@@ -116,6 +116,11 @@ Runtime tests assume the migration above has been applied to dev.
 | RPC-P12 | Every set-pref RPC is exactly one transaction. | runtime: kill connection mid-RPC → row counts unchanged. |
 | RPC-P13 | `set_areas` metadata contains only `preferred_count` + `excluded_count`. | snapshot test. |
 | RPC-P14 | Repeated invocation of any set-pref RPC in the SAME session/transaction succeeds (no temp-table relation-already-exists errors). | runtime: call `set_areas` twice back-to-back in one tx → both succeed. |
+| RPC-P15 | **Malformed JSON payload.** `set_areas` called with `_preferred='[{not json'::text::jsonb` (or any non-array jsonb) → typed error `gate4a.payload_invalid` (or PG `invalid_text_representation` at parse boundary). Assert no row in `public.customer_request_areas_preferred` was deleted OR inserted (count snapshot before == count after). |
+| RPC-P16 | **Invalid UUID inside JSON array.** `set_areas` called with `_preferred='[{"area_id":"not-a-uuid","weight":50}]'::jsonb` → typed error. Assert pre/post row count unchanged. Same for `set_features`, `set_vocab_*`. |
+| RPC-P17 | **Validation happens before delete.** Static check: every set-pref core RPC source has its `delete from public.customer_request_*` AFTER the parsing CTE that resolves `area_id`/`term_id`/`feature_tag_id` and AFTER the cap/overlap/weight validation block. Source-position regex; mirrors the parent-lock check (INV-9) but for parse/validate ordering. |
+| RPC-P18 | **DB weight CHECK backstop.** Direct `insert into public.customer_request_areas_preferred(request_id, area_id, weight) values (...,101)` from `service_role` (bypassing the RPC) fails with constraint `customer_request_areas_preferred_weight_range_chk`. Same for `weight=-1`. Confirms 0060 is in effect even for paths that bypass the wrapper. |
+| RPC-P19 | **DB weight CHECK does not regress valid writes.** Same direct insert with `weight=0` and `weight=100` succeeds. |
 
 ## `default_list` tests
 
