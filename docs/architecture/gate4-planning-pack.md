@@ -305,7 +305,7 @@ lookup tables. Drift is the #1 matching risk. Mitigations:
 | `op_type`                    | `op_type`                 | hard equal        |
 | `property_type`              | `property_type`           | hard equal        |
 | `room_count[]`               | `room_count`              | membership        |
-| `budget_min..max + currency` | `price + currency`        | range, FX-aware   |
+| `budget_min..max + currency` | `price + currency`        | range, **same-currency only in Gate 4 (locked r3 — no FX)**; cross-currency pairs surfaced as "not directly comparable" |
 | `preferred_area_ids[]`       | `area_id` (and ancestors) | hierarchy match   |
 | `unwanted_area_ids[]`        | `area_id` (and ancestors) | hard exclude      |
 | `must_have_feature_ids[]`    | `feature_ids[]`           | subset            |
