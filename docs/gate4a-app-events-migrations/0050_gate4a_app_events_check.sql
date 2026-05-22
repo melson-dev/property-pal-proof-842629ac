@@ -197,7 +197,7 @@ BEGIN
       v_count, v_def;
   END IF;
 
-  SELECT array_agg(DISTINCT m[1] ORDER BY m[1])
+  SELECT array_agg(DISTINCT m[1] COLLATE "C" ORDER BY m[1] COLLATE "C")
     INTO v_actual_all
   FROM regexp_matches(v_def, '''([^'']+)''', 'g') AS m;
 
