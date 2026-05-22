@@ -12,7 +12,7 @@
 
 -- ===== Idempotent re-REVOKE / re-GRANT =====================================
 -- Belt-and-braces. Safe to run repeatedly.
-begin;
+-- (no inner BEGIN; consolidated migration owns the single outer txn)
 
 do $$
 declare r record;
