@@ -8,6 +8,8 @@ import { supabase } from '@/integrations/supabase/client';
 export type WorkspaceMembership = {
   workspace_id: string;
   role: 'owner' | 'admin' | 'member' | 'viewer' | string;
+  is_personal: boolean;
+  member_count: number;
 };
 
 export function useCurrentWorkspace() {
@@ -24,7 +26,26 @@ export function useCurrentWorkspace() {
         .limit(1);
       if (error) throw error;
       if (!data || data.length === 0) return null;
-      return data[0] as WorkspaceMembership;
+      const row = data[0];
+
+      const [{ data: ws }, { count }] = await Promise.all([
+        supabase
+          .from('workspaces')
+          .select('is_personal')
+          .eq('id', row.workspace_id)
+          .maybeSingle(),
+        supabase
+          .from('workspace_members')
+          .select('user_id', { count: 'exact', head: true })
+          .eq('workspace_id', row.workspace_id),
+      ]);
+
+      return {
+        workspace_id: row.workspace_id,
+        role: row.role,
+        is_personal: !!ws?.is_personal,
+        member_count: count ?? 1,
+      } as WorkspaceMembership;
     },
     staleTime: 60_000,
   });
@@ -33,4 +54,8 @@ export function useCurrentWorkspace() {
 const ADMIN_ROLES = new Set(['owner', 'admin']);
 export function isAdminRole(role?: string | null): boolean {
   return !!role && ADMIN_ROLES.has(role);
+}
+
+export function isSoloWorkspace(ws?: WorkspaceMembership | null): boolean {
+  return !!ws && ws.is_personal === true && ws.member_count === 1;
 }

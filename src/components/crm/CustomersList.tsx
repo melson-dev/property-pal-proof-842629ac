@@ -22,7 +22,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { CustomerStatus, CustomerSource } from '@/lib/gate3.schemas';
-import { useCurrentWorkspace, isAdminRole } from '@/hooks/useCurrentWorkspace';
+import { useCurrentWorkspace, isAdminRole, isSoloWorkspace } from '@/hooks/useCurrentWorkspace';
+import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
 import { t } from '@/lib/i18n/crm';
 
 type Row = {
@@ -41,6 +42,16 @@ export function CustomersList() {
   const ws = useCurrentWorkspace();
   const workspaceId = ws.data?.workspace_id;
   const admin = isAdminRole(ws.data?.role);
+  const solo = isSoloWorkspace(ws.data);
+  const members = useWorkspaceMembers(solo ? undefined : workspaceId);
+  const memberLabel = (uid: string | null): string => {
+    if (!uid) return '—';
+    const m = (members.data ?? []).find((x) => x.user_id === uid);
+    // Never render raw UUIDs; fall back to neutral placeholder.
+    if (!m) return '—';
+    if (m.label.startsWith('user:')) return t('common.unknown_user');
+    return m.label;
+  };
   const [tab, setTab] = useState<'active' | 'trash'>('active');
   const [status, setStatus] = useState<string>(ALL);
   const [source, setSource] = useState<string>(ALL);
@@ -70,9 +81,13 @@ export function CustomersList() {
   if (ws.isLoading) return <div className="text-muted-foreground">{t('common.loading')}</div>;
   if (!workspaceId) return <div className="text-muted-foreground">{t('error.NO_WORKSPACE')}</div>;
 
+  const colCount = solo ? 3 : 4;
+
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">{t('customer.title')}</h1>
+      <h1 className="text-2xl font-semibold">
+        {solo ? t('customer.title.solo') : t('customer.title')}
+      </h1>
 
       <div className="flex flex-wrap items-center gap-3">
         <Tabs value={tab} onValueChange={(v) => setTab(v as 'active' | 'trash')}>
@@ -116,19 +131,19 @@ export function CustomersList() {
               <TableHead>{t('customer.contact')}</TableHead>
               <TableHead>{t('customer.status')}</TableHead>
               <TableHead>{t('customer.source')}</TableHead>
-              <TableHead>{t('customer.assigned_to')}</TableHead>
+              {!solo && <TableHead>{t('customer.assigned_to')}</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
             {q.isLoading ? (
               <TableRow>
-                <TableCell colSpan={4} className="text-center text-muted-foreground">
+                <TableCell colSpan={colCount} className="text-center text-muted-foreground">
                   {t('common.loading')}
                 </TableCell>
               </TableRow>
             ) : (q.data ?? []).length === 0 ? (
               <TableRow>
-                <TableCell colSpan={4} className="text-center text-muted-foreground">
+                <TableCell colSpan={colCount} className="text-center text-muted-foreground">
                   {t('common.empty')}
                 </TableCell>
               </TableRow>
@@ -141,7 +156,7 @@ export function CustomersList() {
                       params={{ customerId: r.id }}
                       className="text-primary hover:underline"
                     >
-                      {r.contacts?.display_name ?? r.id.slice(0, 8)}
+                      {r.contacts?.display_name ?? '—'}
                     </Link>
                   </TableCell>
                   <TableCell>
@@ -150,9 +165,11 @@ export function CustomersList() {
                   <TableCell>
                     <Badge variant="outline">{r.source}</Badge>
                   </TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {r.assigned_to ? r.assigned_to.slice(0, 8) : '—'}
-                  </TableCell>
+                  {!solo && (
+                    <TableCell className="text-muted-foreground">
+                      {memberLabel(r.assigned_to)}
+                    </TableCell>
+                  )}
                 </TableRow>
               ))
             )}

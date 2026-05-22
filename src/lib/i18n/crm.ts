@@ -32,6 +32,7 @@ export const CRM_STRINGS = {
 
   // contact
   'contact.title': 'Contacts',
+  'contact.title.solo': 'My contacts',
   'contact.new': 'New contact',
   'contact.edit': 'Edit contact',
   'contact.kind': 'Type',
@@ -50,6 +51,7 @@ export const CRM_STRINGS = {
 
   // customer
   'customer.title': 'Customers',
+  'customer.title.solo': 'My customers',
   'customer.new_from_contact': 'New customer from contact',
   'customer.contact': 'Contact',
   'customer.status': 'Status',
@@ -61,6 +63,7 @@ export const CRM_STRINGS = {
   'customer.assign': 'Assign',
   'customer.trash.confirm': 'Move this customer to trash?',
   'customer.restore.confirm': 'Restore this customer?',
+  'customer.open': 'Open',
 
   // errors (mapped from stable API codes)
   'error.ROW_NOT_FOUND': 'Record not found or no longer available.',
