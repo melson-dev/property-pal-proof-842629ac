@@ -22,6 +22,8 @@
 -- _preferred: jsonb array of {area_id uuid, weight smallint 0..100}
 -- _excluded : jsonb array of uuid strings
 -- ============================================================================
+begin;
+
 create or replace function private._internal_gate4a_request_set_areas(
   _actor_user_id uuid,
   _request_id    uuid,
@@ -453,3 +455,5 @@ revoke all on function private._internal_gate4a_request_set_vocab_property_types
 revoke all on function private._internal_gate4a_request_set_vocab_room_counts(uuid, uuid, jsonb)         from public, anon, authenticated;
 revoke all on function private._internal_gate4a_request_set_vocab_floor_prefs(uuid, uuid, jsonb)         from public, anon, authenticated;
 revoke all on function private._internal_gate4a_request_set_vocab_building_age_prefs(uuid, uuid, jsonb)  from public, anon, authenticated;
+
+commit;
