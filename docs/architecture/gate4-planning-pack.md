@@ -688,3 +688,135 @@ SQL plan (`docs/gate4-0-sql-plan/README.md`) covers:
 After Gate 4-0 SQL plan is accepted, Gate 4A migration work opens.
 
 Stop here. No implementation.
+
+---
+
+# Revision r4 — Codex modeling tightening (review-only patch)
+
+Status: **review only**. r4 is a forward patch over r3. Where r4
+disagrees with earlier sections, r4 wins; earlier text is preserved
+for diff context. No SQL, no migrations, no implementation.
+
+Sections touched: §3.1 (shared vocabulary), §3.3 (areas), §3.5
+(completeness), §6 (PII / event metadata), §11 (tests), §12 (locked
+decisions). The matching SQL-level details live in
+`docs/gate4-0-sql-plan/README.md` r4 §1–§14.
+
+## r4 §A. Enum vs lookup re-split
+
+Hard Postgres enums in Gate 4-0 are **only** the four control/protocol
+values:
+
+- `op_type` ∈ {`sale`, `rent`}
+- `visibility` ∈ {`private`, `workspace`} (no `shared`/`shared_link`/`public`)
+- `area_level` ∈ {`country`, `province`, `district`} (no `neighborhood`)
+- `currency_code` ∈ {`TRY`, `USD`, `EUR`, `GBP`}
+
+Product taxonomy is moved to lookup tables (not enums):
+
+- `property_type`, `room_count`, `purpose`, `building_age_bucket`,
+  `floor_preference` → rows in a single generic `vocabulary_terms`
+  table keyed by `category`.
+- `feature_tag` stays as its own lookup table (distinct lifecycle).
+- `areas` stays hierarchical (country/province/district only in v1).
+
+Rule: hard enums are **additive-only** after apply; rename/remove
+requires a dedicated migration gate. Product taxonomy may evolve via
+admin RPC without a schema migration (rows are `deprecated_at`, never
+hard-deleted).
+
+## r4 §B. Areas uniqueness & hierarchy invariants
+
+Uniqueness is enforced via two **partial unique indexes** rather than
+a coalesced single index:
+
+- root: UNIQUE `(level, slug)` WHERE `parent_id IS NULL AND deleted_at IS NULL`.
+- child: UNIQUE `(parent_id, level, slug)` WHERE `parent_id IS NOT NULL AND deleted_at IS NULL`.
+
+Hierarchy trigger enforces: country ⇒ parent NULL; province ⇒
+country parent; district ⇒ province parent; no neighborhood; no cycles;
+no active child under a deleted parent; cannot soft-delete a parent
+that still has active children.
+
+## r4 §C. Seed manifest
+
+Areas/feature_tag/vocabulary seed files carry a manifest:
+`seed_source`, `source_version`, `source_url`, `checksum_sha256`,
+`slug_strategy`, `province_code_field`, `generated_at`,
+`generator_script`. Seed RPC behavior: insert missing; update only
+safe label/code metadata; deprecate-with-reason only when the manifest
+lists explicit removals; never hard delete; idempotent on re-run.
+
+## r4 §D. RLS posture (vocabulary tables)
+
+- `authenticated`: SELECT active rows only. No write policy → writes
+  denied by default.
+- `anon`: no policy on any vocabulary table → denied for everything.
+- Writes happen only via service-role admin RPCs that verify
+  `is_platform_admin(_actor_user_id)`.
+
+## r4 §E. Arrays warning (forward-looking, not decided in 4-0)
+
+4A/4B references to **sets** of `area_id` / `feature_tag_id` /
+`vocabulary_terms.id` must explicitly choose between:
+
+- join tables (preferred — FK integrity, indexable, RLS-friendly), or
+- `uuid[]` columns with validation triggers / RPC existence checks.
+
+Silent adoption of array columns in 4A/4B is not allowed.
+
+## r4 §F. Event metadata allow-list — forbidden-key additions
+
+Patch to `docs/gate4-security/event-metadata-allowlist.md` §3:
+add the following forbidden keys/patterns (also forbidden as nested
+paths). Gate 4-0 itself does not change the `app_events` CHECK; the
+allow-list doc owns the contract; 4A/4B migrations apply the CHECK.
+
+- generic raw payloads: `payload`, `input`, `output`, `old`, `new`,
+  `before`, `after`, `record`, `row`, `patch`, `data`
+- AI surfaces: `prompt`, `completion`, `ai_summary`
+- address fragments: `address_text`, `address`, `street`,
+  `building_no`, `apartment_no`, `postal_code`, `lat`, `lng`,
+  `latitude`, `longitude`
+- financials: `price`, `expected_price`, `asking_price`,
+  `negotiated_price`, `budget`, `budget_min`, `budget_max`, `rent`,
+  `deposit`
+- malik / contact PII: `malik_name`, `malik_phone`,
+  `malik_phone_e164`, `malik_email`, `malik_relationship_note`,
+  `malik_negotiation_note`, `phone`, `phone_e164`, `email`,
+  `display_name`, `full_name`, `first_name`, `last_name`,
+  `company_name`
+- free-text narrative: `notes`, `description`, `comment`,
+  `internal_comment`, `summary`, `journal`, `body`, `text`,
+  `message`, `negotiation_history`, `viewing_notes`
+
+Gate 4-0 emits no business events. The static scan AE-1/AE-2 lands
+with 4A/4B alongside the per-event CHECK.
+
+## r4 §G. Tests — Gate 4-0 acceptance set
+
+Authoritative list lives in `docs/gate4-0-sql-plan/README.md` r4 §6
+(V-1..V-18, V-A1/A2, V-W1/W2, V-S1/S2, V-E1/E2). Highlights:
+
+- no Talep table, no Property table created by 4-0;
+- `visibility` has only `private`/`workspace`; no `shared*`/`public`;
+- `area_level` has only `country`/`province`/`district`; no
+  `neighborhood`;
+- duplicate root country slug rejected; duplicate child slug under
+  same parent rejected; same child slug under different parents
+  allowed;
+- invalid country/province/district parent relationships rejected;
+- `authenticated` can read active vocabulary only; `anon` denied;
+  `authenticated` cannot insert/update/delete vocabulary;
+  service-role admin seed writes succeed;
+- `app_events` CHECK unchanged in 4-0.
+
+## r4 §H. Readiness
+
+With r4 applied here and in the Gate 4-0 SQL plan, the Gate 4-0
+**review-only migration docs are ready to be drafted**. No SQL is
+applied yet. Gate 4A and Gate 4B do not start until Gate 4-0 is
+merged and seeded.
+
+Stop here. No implementation.
+

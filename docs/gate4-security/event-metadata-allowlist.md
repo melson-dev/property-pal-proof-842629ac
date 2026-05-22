@@ -90,9 +90,21 @@ Narrative / free text:
   `ai_summary`, `journal`, `body`, `text`, `message`,
   `negotiation_history`, `viewing_notes`
 
-Raw row dumps:
-- `row`, `before`, `after`, `payload`, `patch`, `record`, `data`
-  (use `changed_field_names` instead).
+Raw row dumps / generic payload envelopes:
+- `row`, `before`, `after`, `old`, `new`, `payload`, `input`, `output`,
+  `patch`, `record`, `data` (use `changed_field_names` instead).
+
+AI surfaces:
+- `prompt`, `completion`, `ai_summary`.
+
+Financials (restated for emphasis):
+- `price`, `expected_price`, `asking_price`, `negotiated_price`,
+  `rent`, `deposit`, `budget`, `budget_min`, `budget_max`.
+
+> r4 note: this list is the authoritative forbidden set referenced by
+> the planning pack r4 §F and the Gate 4-0 SQL plan r4 §6 (test V-E1).
+> Gate 4-0 does not modify the `app_events` CHECK; the CHECK enforcing
+> this list lands with Gate 4A/4B.
 
 Auth / secrets (defense in depth, not Gate-4-specific):
 - `password`, `token`, `access_token`, `refresh_token`, `secret`,
