@@ -19,7 +19,7 @@
 BEGIN;
 
 CREATE TABLE public.feature_tag (
-  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  id            uuid PRIMARY KEY DEFAULT extensions.gen_random_uuid(),
   slug          text NOT NULL,
   label_key     text NOT NULL,         -- i18n key, never a display string
   category      text NOT NULL,         -- e.g. 'amenity','view','heating','finish','building','location'
