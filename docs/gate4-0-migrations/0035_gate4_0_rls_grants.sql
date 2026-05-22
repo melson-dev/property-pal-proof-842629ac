@@ -67,8 +67,11 @@ CREATE POLICY feature_tag_read_authenticated
 -- ---------------------------------------------------------------------------
 -- INSERT/UPDATE/DELETE by the `authenticated` role is denied by
 -- default because no permissive write policy is created. Writes
--- happen only via service-role admin RPCs that verify
--- public.is_platform_admin(_actor_user_id). Asserted by V-W2.
+-- happen only via service-role admin RPCs that verify the actor via
+-- the approved Gate 1 private platform-admin helper
+-- (private._internal_is_platform_admin(_actor_user_id)). Asserted
+-- by V-W2.
+
 
 -- ---------------------------------------------------------------------------
 -- GRANTS
