@@ -9,7 +9,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { ContactCreateDialog } from './ContactCreateDialog';
-import { useCurrentWorkspace, isAdminRole } from '@/hooks/useCurrentWorkspace';
+import { useCurrentWorkspace, isAdminRole, isSoloWorkspace } from '@/hooks/useCurrentWorkspace';
 import { t } from '@/lib/i18n/crm';
 
 type Row = {
@@ -25,6 +25,7 @@ export function ContactsList() {
   const ws = useCurrentWorkspace();
   const workspaceId = ws.data?.workspace_id;
   const admin = isAdminRole(ws.data?.role);
+  const solo = isSoloWorkspace(ws.data);
   const [tab, setTab] = useState<'active' | 'trash'>('active');
   const [search, setSearch] = useState('');
 
@@ -54,7 +55,7 @@ export function ContactsList() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">{t('contact.title')}</h1>
+        <h1 className="text-2xl font-semibold">{solo ? t('contact.title.solo') : t('contact.title')}</h1>
         <ContactCreateDialog workspaceId={workspaceId} />
       </div>
 
