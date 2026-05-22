@@ -187,19 +187,51 @@ USING (
 
 ### 6.2 SELECT predicates (join tables)
 
-Each `customer_request_*` join table:
+Join-table RLS MUST run in **invoker context**. It MUST NOT use a `SECURITY DEFINER` helper that bypasses `customer_requests` RLS to "check existence" — that would silently leak existence/visibility of private parent rows through the join tables.
+
+Two acceptable shapes (Gate 4A SQL docs MUST pick exactly one and run the full join-table test set against the actual chosen shape):
+
+**Option A — delegate to parent RLS via invoker-context EXISTS:**
 
 ```
 USING (
   EXISTS (
     SELECT 1 FROM public.customer_requests r
     WHERE r.id = request_id
-    -- the customer_requests RLS itself does the visibility check
+    -- r is filtered by customer_requests RLS in invoker context;
+    -- if the caller cannot see r, EXISTS is false.
   )
 )
 ```
 
-i.e. delegate to parent RLS by relying on the row being visible. No duplicated visibility logic.
+This relies on the parent SELECT policy being evaluated in the same invoker context — verified by tests, not assumed.
+
+**Option B — mirror the parent visibility predicate explicitly on each join table:**
+
+```
+USING (
+  EXISTS (
+    SELECT 1 FROM public.customer_requests r
+    WHERE r.id = request_id
+      AND r.deleted_at IS NULL
+      AND (
+        (r.visibility = 'private' AND r.owner_user_id = auth.uid()
+           AND current_user_is_workspace_member(r.workspace_id))
+        OR
+        (r.visibility = 'workspace'
+           AND current_user_is_workspace_member(r.workspace_id))
+      )
+  )
+)
+```
+
+This duplicates predicate logic but is robust if any future helper or view changes invoker context. SQL docs MUST justify the choice.
+
+Either way:
+- No `SECURITY DEFINER` "is_visible(request_id)" helper that returns true without re-checking visibility.
+- Join tables MUST have their own SELECT policy explicitly (not relying on table-default-deny + an implicit assumption).
+- Every join table MUST have parent-row visibility tests in the V-set (see §8).
+
 
 ### 6.3 No client DML
 
