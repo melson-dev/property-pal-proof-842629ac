@@ -19,7 +19,7 @@
 BEGIN;
 
 CREATE TABLE public.vocabulary_terms (
-  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  id            uuid PRIMARY KEY DEFAULT extensions.gen_random_uuid(),
   category      text NOT NULL,
   slug          text NOT NULL,
   label_key     text NOT NULL,

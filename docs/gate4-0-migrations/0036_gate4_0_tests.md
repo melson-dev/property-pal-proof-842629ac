@@ -67,15 +67,34 @@ client). No production data is touched.
 | V-E1 | `app_events` CHECK unchanged | the per-event-type metadata CHECK from Gate 3 is byte-identical pre- and post-4-0. |
 | V-E2 | No new `event_type` values from 4-0 | no INSERT into `app_events` with an event_type unknown to Gate 3 originates from 4-0 code paths. |
 
+## SQL posture / hardening tests (Codex review fixes)
+
+| # | Test | Asserts |
+|---|---|---|
+| V-H1 | UUID defaults are schema-qualified | `pg_get_expr(adbin, adrelid)` for the `id` column default on `public.areas`, `public.vocabulary_terms`, `public.feature_tag` equals `extensions.gen_random_uuid()` (string match). Catches drift back to unqualified `gen_random_uuid()`. |
+| V-H2 | `tg_areas_enforce_hierarchy` has `search_path = ''` | `pg_proc.proconfig` for `public.tg_areas_enforce_hierarchy()` contains `search_path=` and the value is the empty string. |
+| V-H3 | `tg_areas_enforce_hierarchy` EXECUTE revoked | `has_function_privilege('public', 'public.tg_areas_enforce_hierarchy()', 'EXECUTE')` is false; same for `anon` and `authenticated`. |
+| V-H4 | No `FORCE ROW LEVEL SECURITY` in Gate 4-0 | `pg_class.relforcerowsecurity` is `false` for `public.areas`, `public.vocabulary_terms`, `public.feature_tag`. Also: a `rg` static scan over `docs/gate4-0-migrations/*.sql` finds zero `FORCE ROW LEVEL SECURITY` occurrences. |
+| V-H5 | No client DML grants on vocabulary tables | `has_table_privilege(<role>, 'public.<tbl>', 'INSERT'|'UPDATE'|'DELETE')` is false for each of `public`, `anon`, `authenticated` across `areas`, `vocabulary_terms`, `feature_tag`. |
+| V-H6 | `authenticated` retains SELECT | `has_table_privilege('authenticated', 'public.<tbl>', 'SELECT')` is true for each of the three tables (preserves read posture). |
+| V-H7 | `anon` has no SELECT grant | `has_table_privilege('anon', 'public.<tbl>', 'SELECT')` is false for each table. |
+| V-H8 | `areas` hygiene length CHECKs present | `pg_constraint` contains `areas_name_len_chk`, `areas_code_len_chk`, `areas_deleted_reason_len_chk` with the limits documented in `0032`. Negative tests: insert with `name` length 0 or 161, `code` length 33, `deleted_reason` length 201 each rejected. |
+| V-H9 | Seed manifest references the approved Gate 1 helper | Static `rg` over `docs/gate4-0-migrations/0034_gate4_0_seed_manifest.md` finds `private._internal_is_platform_admin` and finds **zero** occurrences of `public.is_platform_admin(`. Same scan applied to `docs/gate4-0-migrations/*.sql`. |
+
+
 ---
 
 ## Implementation split
 
 - **Vitest** (`src/lib/tests/gate4-0-vocab.test.ts`, new):
-  V-3..V-8, V-9..V-18, V-A1..V-W2, V-E1, V-E2 (typed clients).
+  V-3..V-8, V-9..V-18, V-A1..V-W2, V-E1, V-E2, V-H1..V-H8 (typed
+  clients + `pg_catalog` introspection via service-role).
 - **`psql` parseability smoke** (`supabase/tests/gate4-0-shape.sql`,
   new): V-1, V-2, V-3..V-7 (shape only), V-A1/V-W2 (presence of
-  policies and grants).
+  policies and grants), V-H1..V-H7 (introspection-only shape).
+- **Static `rg` scan** (CI step, no Vitest needed): V-H4 (no
+  `FORCE ROW LEVEL SECURITY` in `docs/gate4-0-migrations/`), V-H9
+  (seed manifest references the private helper, not a public wrapper).
 - **Seed PR tests** (separate PR after 4-0 merges): V-S1, V-S2.
 
 ---

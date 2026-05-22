@@ -6,8 +6,8 @@
 --   * anon           -> no policy on any vocabulary table => denied.
 --   * service_role   -> bypasses RLS (Postgres default). Admin write
 --                       RPCs perform writes and check
---                       public.is_platform_admin(_actor_user_id) in
---                       the RPC body.
+--                       private._internal_is_platform_admin(_actor_user_id)
+--                       in the RPC body (approved Gate 1 helper).
 --
 -- Scope of "active" per table:
 --   * areas             -> deleted_at IS NULL
@@ -24,11 +24,14 @@ ALTER TABLE public.areas             ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.vocabulary_terms  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.feature_tag       ENABLE ROW LEVEL SECURITY;
 
--- Defense-in-depth: also FORCE RLS so table owners cannot accidentally
--- bypass it during local debugging.
-ALTER TABLE public.areas             FORCE ROW LEVEL SECURITY;
-ALTER TABLE public.vocabulary_terms  FORCE ROW LEVEL SECURITY;
-ALTER TABLE public.feature_tag       FORCE ROW LEVEL SECURITY;
+-- FORCE ROW LEVEL SECURITY is intentionally NOT used in Gate 4-0.
+-- A seed/admin RPC owner with BYPASSRLS is not yet designed or
+-- tested, and FORCE RLS would lock out the table owner (often the
+-- same role used by migration tooling and admin RPCs). Standard
+-- ENABLE RLS above is sufficient for the end-user posture; if a
+-- dedicated owner-with-BYPASSRLS pattern is introduced later,
+-- FORCE RLS can be added by a follow-up migration.
+
 
 -- ---------------------------------------------------------------------------
 -- Read policies for `authenticated`
@@ -64,8 +67,11 @@ CREATE POLICY feature_tag_read_authenticated
 -- ---------------------------------------------------------------------------
 -- INSERT/UPDATE/DELETE by the `authenticated` role is denied by
 -- default because no permissive write policy is created. Writes
--- happen only via service-role admin RPCs that verify
--- public.is_platform_admin(_actor_user_id). Asserted by V-W2.
+-- happen only via service-role admin RPCs that verify the actor via
+-- the approved Gate 1 private platform-admin helper
+-- (private._internal_is_platform_admin(_actor_user_id)). Asserted
+-- by V-W2.
+
 
 -- ---------------------------------------------------------------------------
 -- GRANTS
@@ -82,11 +88,23 @@ REVOKE ALL ON public.areas             FROM anon;
 REVOKE ALL ON public.vocabulary_terms  FROM anon;
 REVOKE ALL ON public.feature_tag       FROM anon;
 
+-- Explicit defense-in-depth: even if a future default-privilege grant
+-- or a Supabase template tries to add table-level INSERT/UPDATE/DELETE
+-- to PUBLIC / anon / authenticated, these REVOKE statements ensure
+-- end-user roles cannot mutate vocabulary tables directly. Writes
+-- must go through service-role admin RPCs.
+REVOKE INSERT, UPDATE, DELETE ON public.areas
+  FROM public, anon, authenticated;
+REVOKE INSERT, UPDATE, DELETE ON public.vocabulary_terms
+  FROM public, anon, authenticated;
+REVOKE INSERT, UPDATE, DELETE ON public.feature_tag
+  FROM public, anon, authenticated;
+
 -- service_role is the implicit writer; no explicit grant is needed
 -- because it bypasses RLS and already has table privileges via the
 -- Supabase default grant pattern. Admin write RPCs (drafted in the
--- seed PR, not in 4-0) run as SECURITY DEFINER with the
--- is_platform_admin actor check.
+-- seed PR, not in 4-0) run as SECURITY DEFINER and verify the actor
+-- with private._internal_is_platform_admin(_actor_user_id).
 
 COMMIT;
 
