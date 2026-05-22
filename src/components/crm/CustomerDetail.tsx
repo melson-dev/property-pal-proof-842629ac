@@ -11,7 +11,8 @@ import {
   CustomerTrashAction,
   CustomerRestoreAction,
 } from './CustomerActions';
-import { useCurrentWorkspace, isAdminRole } from '@/hooks/useCurrentWorkspace';
+import { useCurrentWorkspace, isAdminRole, isSoloWorkspace } from '@/hooks/useCurrentWorkspace';
+import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
 import { t } from '@/lib/i18n/crm';
 
 type Detail = {
@@ -31,6 +32,7 @@ type Detail = {
 export function CustomerDetail({ customerId }: { customerId: string }) {
   const ws = useCurrentWorkspace();
   const admin = isAdminRole(ws.data?.role);
+  const solo = isSoloWorkspace(ws.data);
   const q = useQuery<Detail | null>({
     queryKey: ['customer', customerId],
     queryFn: async () => {
@@ -45,6 +47,13 @@ export function CustomerDetail({ customerId }: { customerId: string }) {
       return (data as unknown as Detail | null) ?? null;
     },
   });
+  const members = useWorkspaceMembers(solo ? undefined : q.data?.workspace_id);
+  const memberLabel = (uid: string | null): string => {
+    if (!uid) return t('common.unassigned');
+    const m = (members.data ?? []).find((x) => x.user_id === uid);
+    if (!m || m.label.startsWith('user:')) return t('common.unknown_user');
+    return m.label;
+  };
 
   if (q.isLoading) return <div className="text-muted-foreground">{t('common.loading')}</div>;
   if (!q.data) return <div className="text-muted-foreground">{t('error.ROW_NOT_FOUND')}</div>;
@@ -59,7 +68,7 @@ export function CustomerDetail({ customerId }: { customerId: string }) {
             ← {t('common.back')}
           </Link>
           <h1 className="mt-1 text-2xl font-semibold">
-            {c.contacts?.display_name ?? c.id.slice(0, 8)}
+            {c.contacts?.display_name ?? '—'}
           </h1>
           <div className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
             <Badge variant="secondary">{c.status}</Badge>
@@ -85,23 +94,25 @@ export function CustomerDetail({ customerId }: { customerId: string }) {
               </div>
               <CustomerStatusChangeAction customerId={c.id} current={c.status} />
             </div>
-            <div className="space-y-1">
-              <div className="text-xs uppercase tracking-wide text-muted-foreground">
-                {t('customer.assign')}
+            {!solo && (
+              <div className="space-y-1">
+                <div className="text-xs uppercase tracking-wide text-muted-foreground">
+                  {t('customer.assign')}
+                </div>
+                <CustomerAssignAction
+                  customerId={c.id}
+                  workspaceId={c.workspace_id}
+                  current={c.assigned_to}
+                />
               </div>
-              <CustomerAssignAction
-                customerId={c.id}
-                workspaceId={c.workspace_id}
-                current={c.assigned_to}
-              />
-            </div>
+            )}
           </CardContent>
         </Card>
       )}
 
       <Card>
         <CardHeader>
-          <CardTitle>{t('customer.title')}</CardTitle>
+          <CardTitle>{solo ? t('customer.title.solo') : t('customer.title')}</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-2 text-sm sm:grid-cols-2">
           <Field
@@ -121,14 +132,9 @@ export function CustomerDetail({ customerId }: { customerId: string }) {
             }
           />
           <Field label={t('customer.channel')} value={c.channel ?? '—'} />
-          <Field
-            label={t('customer.assigned_to')}
-            value={c.assigned_to ? c.assigned_to.slice(0, 8) : t('common.unassigned')}
-          />
-          <Field
-            label={t('customer.account_owner')}
-            value={c.account_owner_user_id ? c.account_owner_user_id.slice(0, 8) : '—'}
-          />
+          {!solo && (
+            <Field label={t('customer.assigned_to')} value={memberLabel(c.assigned_to)} />
+          )}
         </CardContent>
       </Card>
     </div>
