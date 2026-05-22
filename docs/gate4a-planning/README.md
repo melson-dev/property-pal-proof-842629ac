@@ -50,9 +50,10 @@ Tenant + actor boundaries:
   (e.g. one `sale` search and one `rent` search, or two budget bands).
   - Uniqueness constraint: none on `(customer_id, op_type)` in 4A. Re-evaluate after first real usage data.
 - **Trash/restore propagation when the linked customer is trashed:**
-  - Trashing a customer **does NOT** auto-trash their Talep rows.
-  - Instead, Talep SELECT policy treats Talep linked to a trashed customer as **hidden from default lists** (filter `customers.deleted_at is null` in the read path used by lists). Trash views for admins follow the same Gate 3 pattern as `contacts_select_trash`/`customers_select_trash`.
-  - Restore of the customer makes its Talep visible again automatically; Talep `deleted_at` is independent.
+- **Trash/restore propagation when the linked customer is trashed — separation of concerns:**
+  - **Core `customer_requests` RLS is purely about Talep access.** Owner can still read their own Talep even when the linked customer is trashed. Workspace-visible Talep remain workspace-visible. Linked-customer trash does NOT auto-trash Talep, does NOT mutate `customer_requests.deleted_at`, and does NOT remove owner access.
+  - **Default-list filtering is a separate concern**, implemented in list/query helpers (server functions or views used by lists), NOT in core RLS. Default lists MAY hide Talep whose linked customer is trashed; a trash/archive view can opt in to showing them.
+  - Restore of the customer makes its Talep visible in default lists again automatically; Talep `deleted_at` was never touched.
   - Hard-delete of a customer is blocked while non-trashed Talep exist (enforced in customer trash/purge RPC, not in 4A scope — flagged as cross-gate dependency for the future customer purge workflow).
 - **No denormalization onto `customers`:** do NOT copy `budget_*`, `op_type`, `purpose_*`, area preferences, feature preferences, or summary text onto `customers`. Those live only on `customer_requests` and its join tables.
 
@@ -77,15 +78,17 @@ All references below are to Gate 4-0 substrate.
 | `budget_max` | numeric(14,2) null | CHECK: if both set, `budget_min <= budget_max` |
 | `min_gross_sqm` | int null | optional |
 | `max_gross_sqm` | int null | CHECK: if both set, `min_gross_sqm <= max_gross_sqm` |
-| `urgency` | `public.vocabulary_terms.slug` (FK) in category `urgency` | optional; lookup table, not enum |
-| `follow_up_cadence_days` | smallint null | bounded e.g. 1..365 if used; otherwise drop |
-| `status` | `public.vocabulary_terms.slug` (FK) in category `customer_request_status` | e.g. open / paused / fulfilled / cancelled — lookup, not enum, because business may iterate |
+| `status` | `public.vocabulary_terms.slug` (FK) in category `customer_request_status` | lookup, not enum; see §4.4 for category setup |
 | `created_at` / `updated_at` | timestamptz not null default now() | `updated_at` via `private.tg_set_updated_at()` |
 | `created_by` / `updated_by` | uuid not null | written by RPC |
 | `deleted_at` / `deleted_by` / `purge_after` | nullable | mirrors Gate 3 trash pattern |
 
 Hard enums used: `public.op_type`, `public.currency_code`, `public.visibility` (all from Gate 4-0).
-Lookup-table fields used: `urgency`, `status`, plus all join-table targets below.
+Lookup-table fields used: `status` (new category, see §4.4), plus all join-table targets below.
+
+**Deferred out of 4A (explicitly removed from core row):**
+- `urgency` — deferred to a future activity / follow-up / customer-memory gate. No `vocabulary_terms.category='urgency'` is introduced in 4A.
+- `follow_up_cadence_days` — deferred to Gate 5 (Activities / Agenda / Follow-ups). Follow-up cadence does not live on Talep.
 
 ### 4.2 Join tables (preferred over `uuid[]`)
 
@@ -104,15 +107,40 @@ Rationale: FK integrity, deprecation handling on vocabulary, per-row constraints
 | `customer_request_features_excluded` | `(request_id, feature_tag_id)` PK | unwanted feature tags |
 
 Per-table invariants (to be enforced at SQL-plan stage):
-- `preferred ∩ excluded = ∅` for both areas and features (trigger or `EXCLUDE` via composite key check in service RPC).
-- Soft-deleted/`deprecated_at`-flagged vocabulary/area/feature rows MUST NOT be insertable as new preferences (enforced in RPC, not in CHECK).
-- Join tables inherit RLS from parent: SELECT allowed only when the corresponding `customer_requests` row is visible to the caller (see §6).
+- `preferred ∩ excluded = ∅` for both areas and features. Enforcement is **defense-in-depth**:
+  - RPC MUST reject any payload that yields overlap (primary gate).
+  - DB-level backstop MUST exist as well — a trigger or, where practical, a partial unique / `EXCLUDE` constraint that fails the transaction if `preferred ∩ excluded ≠ ∅` for a given `request_id`. RPC-only enforcement is not acceptable long-term because future RPCs / admin paths could bypass it.
+- Soft-deleted/`deprecated_at`-flagged vocabulary/area/feature rows MUST NOT be insertable as new preferences (enforced in RPC; deprecated-status backstop covered in §4.4).
+- Join tables enforce parent-row visibility via RLS — see §6.2 for the explicit predicate choice and constraints.
 
 ### 4.3 Explicitly NOT in 4A
 
 - `notes`, `description`, `summary`, `ai_summary`, `journal`, `internal_note`, `customer_memory`, free-text comments. → Gate 4C / Gate 5.
+- `urgency` (any form). → future activity/follow-up/customer-memory gate.
+- `follow_up_cadence_days`, follow-up scheduling, agenda. → Gate 5.
 - Match results cache. → Gate 4B+.
 - Attachments. → later.
+
+### 4.4 New vocabulary category: `customer_request_status` (Gate 4A pre-migration)
+
+`status` on `customer_requests` is a lookup, not an enum, because the business will iterate on it. Gate 4-0 did **not** ship a `customer_request_status` category, and the Gate 4-0 `vocabulary_terms_category_chk` does **not** include it. Therefore Gate 4A SQL MUST, **before** the `customer_requests` table references it:
+
+1. **Deliberately alter `public.vocabulary_terms_category_chk`** to add `'customer_request_status'` to the allowed category set. This is an intentional Gate 4A pre-migration, not an accidental reference to a nonexistent category. The migration file must be ordered to run before `customer_requests` creation.
+2. **Seed the initial status slugs** in the Gate 4A seed/admin step (separate seed PR, not in the schema migration):
+   - `open` — active search
+   - `paused` — temporarily on hold
+   - `fulfilled` — customer found a match (final)
+   - `cancelled` — customer abandoned the search (final)
+
+   These are the proposed minimal slugs. Better minimal alternatives may be substituted at seed-PR review; the schema does not depend on the specific slugs, only on the category existing.
+3. **Deprecation rule:** rows where `vocabulary_terms.deprecated_at IS NOT NULL` for category `customer_request_status` MUST NOT be assignable as a **new** status via the RPC. Existing rows that already carry a now-deprecated status remain valid until the owner changes them. Enforced in `server_gate4a_customer_request_set_status`.
+4. The `customer_requests.status` FK/CHECK must require the referenced term to belong to `category='customer_request_status'` (e.g. via composite FK `(slug, category)` or a validation trigger — decided at SQL-plan stage).
+
+### 4.5 Required relationships (confirmed)
+
+- `customer_id` is **NOT NULL** in 4A. Every Talep is linked to an existing customer. Unlinked / anonymous inbound requests are deferred to a future inbound-lead gate and are not modeled here.
+- **Multiple active Talep per customer are allowed.** No uniqueness constraint on `(customer_id, op_type)` or `(customer_id, status)` in 4A. One customer may have, for example, both a `sale` search and a `rent` search, or two simultaneous open `sale` searches with different budgets.
+
 
 ---
 
@@ -159,19 +187,51 @@ USING (
 
 ### 6.2 SELECT predicates (join tables)
 
-Each `customer_request_*` join table:
+Join-table RLS MUST run in **invoker context**. It MUST NOT use a `SECURITY DEFINER` helper that bypasses `customer_requests` RLS to "check existence" — that would silently leak existence/visibility of private parent rows through the join tables.
+
+Two acceptable shapes (Gate 4A SQL docs MUST pick exactly one and run the full join-table test set against the actual chosen shape):
+
+**Option A — delegate to parent RLS via invoker-context EXISTS:**
 
 ```
 USING (
   EXISTS (
     SELECT 1 FROM public.customer_requests r
     WHERE r.id = request_id
-    -- the customer_requests RLS itself does the visibility check
+    -- r is filtered by customer_requests RLS in invoker context;
+    -- if the caller cannot see r, EXISTS is false.
   )
 )
 ```
 
-i.e. delegate to parent RLS by relying on the row being visible. No duplicated visibility logic.
+This relies on the parent SELECT policy being evaluated in the same invoker context — verified by tests, not assumed.
+
+**Option B — mirror the parent visibility predicate explicitly on each join table:**
+
+```
+USING (
+  EXISTS (
+    SELECT 1 FROM public.customer_requests r
+    WHERE r.id = request_id
+      AND r.deleted_at IS NULL
+      AND (
+        (r.visibility = 'private' AND r.owner_user_id = auth.uid()
+           AND current_user_is_workspace_member(r.workspace_id))
+        OR
+        (r.visibility = 'workspace'
+           AND current_user_is_workspace_member(r.workspace_id))
+      )
+  )
+)
+```
+
+This duplicates predicate logic but is robust if any future helper or view changes invoker context. SQL docs MUST justify the choice.
+
+Either way:
+- No `SECURITY DEFINER` "is_visible(request_id)" helper that returns true without re-checking visibility.
+- Join tables MUST have their own SELECT policy explicitly (not relying on table-default-deny + an implicit assumption).
+- Every join table MUST have parent-row visibility tests in the V-set (see §8).
+
 
 ### 6.3 No client DML
 
@@ -222,28 +282,30 @@ Authorization rules inside RPC bodies (all enforced server-side, never delegated
 
 `app_events.event_type` CHECK constraint is **not** changed in 4-0 / 4A by this plan; addition of these strings to the allowlist is part of the Gate 4A SQL PR, not now.
 
-### 7.2 Metadata allow-list (PII-safe)
+### 7.2 Metadata allow-list (PII-safe, tightened)
+
+Strict rule: **counts and field names only**. No data values from the Talep payload, no vocabulary values, no PII. The only vocabulary value permitted is the `status` slug (and only because status slugs are intentionally safe, low-cardinality, and already business-public).
 
 Allowed keys only:
 
 - `request_id` (uuid)
 - `customer_id` (uuid)
-- `op_type` (enum value)
-- `currency_code` (enum value)
-- `visibility_from`, `visibility_to` (enum value)
-- `status_from_slug`, `status_to_slug` (vocab slug, not label)
-- `field` (string, for `vocab_set`: e.g. `property_type`, `room_count`)
-- `count_added`, `count_removed` (small ints) — counts only, not values
-- `trash_reason` (enum value)
+- `visibility_from`, `visibility_to` (enum value of `public.visibility`)
+- `status_from_slug`, `status_to_slug` (vocab slug for `customer_request_status` only — explicitly allowed)
+- `field` (string label only, for `vocab_set`: e.g. `"property_type"`, `"room_count"`)
+- `count_added`, `count_removed` (small ints) — counts only, never values
+- `trash_reason` (enum value of `trash_reason`)
 
 Explicitly **forbidden** in metadata:
 - `budget_min`, `budget_max`, any numeric budget value
-- area IDs, area names, area slugs (counts only)
-- feature tag IDs / labels (counts only)
-- purpose / building_age / floor / room_count values
+- `currency_code`, `op_type`, and any other Talep enum value (drop from allow-list — counts/field-name only)
+- area IDs, area names, area slugs
+- feature tag IDs / labels / slugs
+- vocabulary term IDs / labels / slugs for property_type / room_count / purpose / building_age / floor (slugs included)
+- `min_gross_sqm`, `max_gross_sqm`, any numeric area value
 - any free text, note, description, summary
 - phone numbers, email addresses, names of customers/contacts
-- raw row dumps, full payloads, JSON snapshots
+- raw row dumps, full payloads, JSON snapshots, diffs of payloads
 
 ---
 
@@ -258,40 +320,70 @@ Owner / visibility / membership:
 - T-6 Non-member of workspace CANNOT SELECT any Talep in that workspace, regardless of visibility.
 - T-7 Platform admin CANNOT SELECT another workspace's Talep (no admin escape hatch in customer_requests RLS).
 
+Linked-customer trash semantics (RLS vs default-list separation):
+- T-8a Owner CAN still SELECT own Talep when the linked customer is trashed (core RLS unaffected).
+- T-8b Workspace-visible Talep remain SELECT-able by workspace members when the linked customer is trashed (core RLS unaffected).
+- T-8c Linked-customer trash does NOT mutate `customer_requests.deleted_at`.
+- T-8d Default-list helper (the documented list query/server fn) EXCLUDES Talep whose linked customer is trashed.
+- T-8e A trash/archive view (if shipped) CAN opt in to including them; documented separately.
+
 Linkage / leakage:
-- T-8 Joining a `workspace`-readable customer to a `private` Talep does not expose Talep fields to non-owner workspace members via any provided view/helper.
-- T-9 No helper (count, search, match preview) returns Talep IDs or columns to non-owners of private Talep.
-- T-10 Trashing the linked customer hides the Talep from default lists but does not mutate `customer_requests.deleted_at`.
+- T-9 Joining a `workspace`-readable customer to a `private` Talep does not expose Talep fields to non-owner workspace members via any provided view/helper.
+- T-10 No helper/view exposes per-customer Talep counts to non-owners of private Talep (count leakage check).
+- T-11 No helper (search, match preview) returns Talep IDs or columns to non-owners of private Talep.
 
 DML lockdown:
-- T-11 Direct `INSERT`/`UPDATE`/`DELETE` from `authenticated` on `customer_requests` is denied.
-- T-12 Direct DML on every `customer_request_*` join table from `authenticated` is denied.
+- T-12 Direct `INSERT`/`UPDATE`/`DELETE` from `authenticated` on `customer_requests` is denied.
+- T-13 Direct DML on every `customer_request_*` join table from `authenticated` is denied (one assertion per join table).
 
-Vocab integrity:
-- T-13 RPC rejects deprecated/soft-deleted area / vocabulary_term / feature_tag references.
-- T-14 RPC rejects `preferred ∩ excluded ≠ ∅` for both areas and features.
-- T-15 RPC rejects `budget_min > budget_max` and `min_gross_sqm > max_gross_sqm`.
-- T-16 RPC rejects creating a Talep where `owner_user_id` is not an active member of `workspace_id`.
-- T-17 RPC rejects linking a customer from a different workspace, or a trashed customer.
+Join-table parent visibility (one matrix per join table — areas_preferred, areas_excluded, property_types, room_counts, purposes, building_age_prefs, floor_prefs, features_required, features_excluded):
+- T-14a Owner sees join-table rows for own `private` parent.
+- T-14b Non-owner workspace member CANNOT see join-table rows for another owner's `private` parent.
+- T-14c Workspace member CAN see join-table rows only when the parent's `visibility = 'workspace'`.
+- T-14d Non-member of the parent's workspace CANNOT see join-table rows under any visibility.
+
+Vocab integrity & overlap:
+- T-15 RPC rejects deprecated/soft-deleted area / vocabulary_term / feature_tag references.
+- T-16a RPC rejects `preferred ∩ excluded ≠ ∅` for both areas and features.
+- T-16b DB-level backstop (trigger or constraint) rejects `preferred ∩ excluded ≠ ∅` even when DML is forced via service-role bypassing the RPC.
+- T-17 RPC rejects `budget_min > budget_max` and `min_gross_sqm > max_gross_sqm`.
+- T-18 RPC rejects creating a Talep where `owner_user_id` is not an active member of `workspace_id`.
+- T-19 RPC rejects linking a customer from a different workspace, or a trashed customer.
+
+Status / category integrity:
+- T-20 Migration ordering: `vocabulary_terms_category_chk` includes `'customer_request_status'` BEFORE `customer_requests` table is created (asserted by inspecting the applied migration set, not by SQL alone).
+- T-21 RPC rejects assigning a `vocabulary_terms` row whose `category <> 'customer_request_status'` as `status`.
+- T-22 RPC rejects assigning a `vocabulary_terms` row with `deprecated_at IS NOT NULL` as a NEW status (assignment); existing rows already carrying a now-deprecated status remain readable and are not auto-changed.
 
 Events / PII:
-- T-18 `app_events` rows for `customer_request.*` contain only allow-listed metadata keys.
-- T-19 No event row contains budget values, area/feature/vocab values, free text, phone, email, or customer name.
+- T-23 `app_events.event_type` CHECK allow-list includes ONLY the new `customer_request.*` event types from §7.1 (no accidental additions, no unrelated event types added in the same migration).
+- T-24 `app_events` rows for `customer_request.*` contain only keys from the §7.2 allow-list.
+- T-25 No event row contains budget values, area/feature/vocab values (other than the explicitly-allowed status slug), currency or op_type values, gross sqm values, free text, phone, email, or customer/contact names.
 
 ---
 
 ## 9. Open questions (need decisions before Gate 4A SQL docs)
 
-1. **`status` source of truth**: lookup table (`vocabulary_terms.category='customer_request_status'`) vs hard enum. Plan currently picks lookup; confirm.
-2. **`urgency`**: keep as `vocabulary_terms` lookup, or drop entirely for 4A and add only when the matcher needs it?
-3. **`follow_up_cadence_days`**: keep on core row, move to a separate `customer_request_followup` row, or defer to Gate 5 (activity)?
-4. **Trash semantics on linked customer trash**: confirm "hide via filter, don't auto-trash Talep" is the intended UX. (Plan assumes yes.)
-5. **`_trash` SELECT policy for workspace admins**: include in 4A, or defer until owner trash UX exists?
-6. **Multiple active Talep per `(customer_id, op_type)`**: leave unconstrained in 4A (current plan), or add a partial unique index `WHERE deleted_at IS NULL AND status_slug IN (...)`?
-7. **Currency mismatch with workspace default `currency`**: allow freely, warn at RPC, or reject? Plan currently allows freely; matcher will handle conversions later.
-8. **`weight` on `customer_request_areas_preferred`**: keep now or defer? Adding later requires backfill; keeping it cheap if scoped `smallint default 0`.
-9. **FK target for `owner_user_id` / `created_by` / `updated_by`**: per workspace convention, no FK to `auth.users`. Confirm same approach here.
-10. **`vocab_set` event granularity**: one consolidated event per pref-set call vs per-category events. Plan proposes consolidated with `field` in metadata.
+Resolved by this patch:
+
+- ~~`status` source of truth~~ — **resolved:** lookup table with new `customer_request_status` category added by Gate 4A pre-migration (§4.4).
+- ~~`urgency`~~ — **resolved: deferred** out of 4A.
+- ~~`follow_up_cadence_days`~~ — **resolved: deferred** to Gate 5.
+- ~~Trash semantics on linked customer trash~~ — **resolved:** core RLS unaffected; default-list filtering only (§3, T-8a..e).
+- ~~Multiple active Talep per `(customer_id, op_type)`~~ — **resolved:** no uniqueness constraint in 4A (§4.5).
+- ~~`customer_id` required~~ — **resolved:** NOT NULL in 4A (§4.5).
+
+Still open for Codex / product before SQL docs:
+
+1. **Join-table RLS shape**: §6.2 Option A (delegate to parent RLS) vs Option B (mirror predicate). SQL docs must pick one; recommendation pending Codex preference.
+2. **`_trash` SELECT policy for workspace admins on `customer_requests`**: include in 4A, or defer until owner trash UX exists?
+3. **Currency mismatch with workspace default `currency`**: allow freely, warn at RPC, or reject? Plan currently allows freely; matcher will handle conversions later.
+4. **`weight` on `customer_request_areas_preferred`**: keep now or defer? Adding later requires backfill; keeping it cheap if scoped `smallint default 0`.
+5. **FK target for `owner_user_id` / `created_by` / `updated_by`**: per workspace convention, no FK to `auth.users`. Confirm same approach here.
+6. **`vocab_set` event granularity**: one consolidated event per pref-set call (current plan) vs per-category events.
+7. **DB-level overlap backstop shape (T-16b)**: trigger vs partial-unique/EXCLUDE constraint. SQL docs must pick one and prove it.
+8. **Initial `customer_request_status` slugs**: confirm `open / paused / fulfilled / cancelled` or propose better minimal set.
+
 
 ---
 
