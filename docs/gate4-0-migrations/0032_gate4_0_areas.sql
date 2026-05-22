@@ -58,7 +58,7 @@ CREATE INDEX areas_level_idx  ON public.areas (level)     WHERE deleted_at IS NU
 CREATE TRIGGER tg_areas_set_updated_at
   BEFORE UPDATE ON public.areas
   FOR EACH ROW
-  EXECUTE FUNCTION public.tg_set_updated_at();
+  EXECUTE FUNCTION private.tg_set_updated_at();
 
 -- ---------------------------------------------------------------------------
 -- Hierarchy invariants trigger

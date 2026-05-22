@@ -46,7 +46,7 @@ CREATE INDEX feature_tag_category_active_idx
 CREATE TRIGGER tg_feature_tag_set_updated_at
   BEFORE UPDATE ON public.feature_tag
   FOR EACH ROW
-  EXECUTE FUNCTION public.tg_set_updated_at();
+  EXECUTE FUNCTION private.tg_set_updated_at();
 
 COMMIT;
 

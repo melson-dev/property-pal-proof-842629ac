@@ -80,6 +80,7 @@ client). No production data is touched.
 | V-H7 | `anon` has no SELECT grant | `has_table_privilege('anon', 'public.<tbl>', 'SELECT')` is false for each table. |
 | V-H8 | `areas` hygiene length CHECKs present | `pg_constraint` contains `areas_name_len_chk`, `areas_code_len_chk`, `areas_deleted_reason_len_chk` with the limits documented in `0032`. Negative tests: insert with `name` length 0 or 161, `code` length 33, `deleted_reason` length 201 each rejected. |
 | V-H9 | Seed manifest references the approved Gate 1 helper | Static `rg` over `docs/gate4-0-migrations/0034_gate4_0_seed_manifest.md` finds `private._internal_is_platform_admin` and finds **zero** occurrences of `public.is_platform_admin(`. Same scan applied to `docs/gate4-0-migrations/*.sql`. |
+| V-H10 | `set_updated_at` triggers bind the existing Gate 1 helper at `private.tg_set_updated_at` | For each of `tg_vocabulary_terms_set_updated_at` (on `public.vocabulary_terms`), `tg_areas_set_updated_at` (on `public.areas`), `tg_feature_tag_set_updated_at` (on `public.feature_tag`): `pg_trigger` joined to `pg_proc`/`pg_namespace` shows the bound function is `private.tg_set_updated_at`. Static `rg` over `docs/gate4-0-migrations/*.sql` finds **zero** occurrences of `public.tg_set_updated_at(` and **zero** `EXECUTE FUNCTION public.tg_set_updated_at`. |
 
 
 ---
@@ -87,14 +88,15 @@ client). No production data is touched.
 ## Implementation split
 
 - **Vitest** (`src/lib/tests/gate4-0-vocab.test.ts`, new):
-  V-3..V-8, V-9..V-18, V-A1..V-W2, V-E1, V-E2, V-H1..V-H8 (typed
-  clients + `pg_catalog` introspection via service-role).
+  V-3..V-8, V-9..V-18, V-A1..V-W2, V-E1, V-E2, V-H1..V-H8, V-H10
+  (typed clients + `pg_catalog` introspection via service-role).
 - **`psql` parseability smoke** (`supabase/tests/gate4-0-shape.sql`,
   new): V-1, V-2, V-3..V-7 (shape only), V-A1/V-W2 (presence of
-  policies and grants), V-H1..V-H7 (introspection-only shape).
+  policies and grants), V-H1..V-H7, V-H10 (introspection-only shape).
 - **Static `rg` scan** (CI step, no Vitest needed): V-H4 (no
   `FORCE ROW LEVEL SECURITY` in `docs/gate4-0-migrations/`), V-H9
-  (seed manifest references the private helper, not a public wrapper).
+  (seed manifest references the private helper, not a public wrapper),
+  V-H10 (no `public.tg_set_updated_at` references in Gate 4-0 SQL).
 - **Seed PR tests** (separate PR after 4-0 merges): V-S1, V-S2.
 
 ---
