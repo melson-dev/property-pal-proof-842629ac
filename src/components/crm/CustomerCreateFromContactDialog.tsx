@@ -28,6 +28,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
+import { useCurrentWorkspace, isSoloWorkspace } from '@/hooks/useCurrentWorkspace';
 import { handleApiResult, toastSuccess, toastUnknownError } from './ErrorToast';
 import { t } from '@/lib/i18n/crm';
 
@@ -44,7 +45,9 @@ export function CustomerCreateFromContactDialog({ contactId, workspaceId }: Prop
   const [channel, setChannel] = useState('');
   const [assignedTo, setAssignedTo] = useState<string>(UNASSIGNED);
 
-  const members = useWorkspaceMembers(workspaceId);
+  const ws = useCurrentWorkspace();
+  const solo = isSoloWorkspace(ws.data);
+  const members = useWorkspaceMembers(solo ? undefined : workspaceId);
 
   const qc = useQueryClient();
   const fn = useServerFn(customerCreate);
@@ -105,22 +108,24 @@ export function CustomerCreateFromContactDialog({ contactId, workspaceId }: Prop
             <Label>{t('customer.channel')}</Label>
             <Input value={channel} onChange={(e) => setChannel(e.target.value)} />
           </div>
-          <div className="space-y-1">
-            <Label>{t('customer.assigned_to')}</Label>
-            <Select value={assignedTo} onValueChange={setAssignedTo}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={UNASSIGNED}>{t('common.unassigned')}</SelectItem>
-                {(members.data ?? []).map((m) => (
-                  <SelectItem key={m.user_id} value={m.user_id}>
-                    {m.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          {!solo && (
+            <div className="space-y-1">
+              <Label>{t('customer.assigned_to')}</Label>
+              <Select value={assignedTo} onValueChange={setAssignedTo}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={UNASSIGNED}>{t('common.unassigned')}</SelectItem>
+                  {(members.data ?? []).map((m) => (
+                    <SelectItem key={m.user_id} value={m.user_id}>
+                      {m.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>
