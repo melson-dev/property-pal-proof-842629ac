@@ -77,15 +77,17 @@ All references below are to Gate 4-0 substrate.
 | `budget_max` | numeric(14,2) null | CHECK: if both set, `budget_min <= budget_max` |
 | `min_gross_sqm` | int null | optional |
 | `max_gross_sqm` | int null | CHECK: if both set, `min_gross_sqm <= max_gross_sqm` |
-| `urgency` | `public.vocabulary_terms.slug` (FK) in category `urgency` | optional; lookup table, not enum |
-| `follow_up_cadence_days` | smallint null | bounded e.g. 1..365 if used; otherwise drop |
-| `status` | `public.vocabulary_terms.slug` (FK) in category `customer_request_status` | e.g. open / paused / fulfilled / cancelled — lookup, not enum, because business may iterate |
+| `status` | `public.vocabulary_terms.slug` (FK) in category `customer_request_status` | lookup, not enum; see §4.4 for category setup |
 | `created_at` / `updated_at` | timestamptz not null default now() | `updated_at` via `private.tg_set_updated_at()` |
 | `created_by` / `updated_by` | uuid not null | written by RPC |
 | `deleted_at` / `deleted_by` / `purge_after` | nullable | mirrors Gate 3 trash pattern |
 
 Hard enums used: `public.op_type`, `public.currency_code`, `public.visibility` (all from Gate 4-0).
-Lookup-table fields used: `urgency`, `status`, plus all join-table targets below.
+Lookup-table fields used: `status` (new category, see §4.4), plus all join-table targets below.
+
+**Deferred out of 4A (explicitly removed from core row):**
+- `urgency` — deferred to a future activity / follow-up / customer-memory gate. No `vocabulary_terms.category='urgency'` is introduced in 4A.
+- `follow_up_cadence_days` — deferred to Gate 5 (Activities / Agenda / Follow-ups). Follow-up cadence does not live on Talep.
 
 ### 4.2 Join tables (preferred over `uuid[]`)
 
