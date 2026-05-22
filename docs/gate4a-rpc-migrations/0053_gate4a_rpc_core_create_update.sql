@@ -1,5 +1,12 @@
 -- REVIEW-ONLY. Do NOT copy into supabase/migrations/.
 -- Gate 4A — core create/update RPCs. PRIVATE schema. No client grants.
+--
+-- Hardening applied:
+--   * search_path = '' everywhere
+--   * every table/type/function reference is fully schema-qualified
+--   * uses public.currency_code (Gate 4-0 enum; NOT iso_currency_code)
+--   * PL/pgSQL terminator: `end;` then `$$;`
+--   * explicit REVOKE at the bottom (private core fns have no client grants)
 
 -- _internal_gate4a_request_create
 -- Loads the linked customer to derive workspace_id; asserts the actor is
@@ -9,7 +16,7 @@ create or replace function private._internal_gate4a_request_create(
   _actor_user_id   uuid,
   _customer_id     uuid,
   _op_type         public.op_type,
-  _currency_code   public.iso_currency_code,
+  _currency_code   public.currency_code,
   _visibility      public.visibility default 'private',
   _budget_min      numeric default null,
   _budget_max      numeric default null,
@@ -19,7 +26,7 @@ create or replace function private._internal_gate4a_request_create(
 ) returns jsonb
   language plpgsql
   security definer
-  set search_path = public, private
+  set search_path = ''
 as $$
 declare
   _ws_id uuid;
@@ -58,7 +65,7 @@ begin
     status_term_id, created_by, updated_by
   ) values (
     _ws_id, _customer_id, _actor_user_id,
-    _op_type, _currency_code, coalesce(_visibility,'private'),
+    _op_type, _currency_code, coalesce(_visibility, 'private'::public.visibility),
     _budget_min, _budget_max, _min_gross_sqm, _max_gross_sqm,
     _status_term, _actor_user_id, _actor_user_id
   ) returning id into _new_id;
@@ -73,7 +80,8 @@ begin
     'subject_id',  _new_id,
     'metadata',    jsonb_build_object()  -- PII-safe: empty by design
   );
-end $$;
+end;
+$$;
 
 -- _internal_gate4a_request_update
 -- Narrow typed args. Pass NULL to leave a field unchanged; use
@@ -82,8 +90,8 @@ end $$;
 create or replace function private._internal_gate4a_request_update(
   _actor_user_id  uuid,
   _request_id     uuid,
-  _op_type        public.op_type            default null,
-  _currency_code  public.iso_currency_code  default null,
+  _op_type        public.op_type        default null,
+  _currency_code  public.currency_code  default null,
   _budget_min     numeric default null,
   _budget_max     numeric default null,
   _min_gross_sqm  int     default null,
@@ -92,7 +100,7 @@ create or replace function private._internal_gate4a_request_update(
 ) returns jsonb
   language plpgsql
   security definer
-  set search_path = public, private
+  set search_path = ''
 as $$
 declare
   _row public.customer_requests;
@@ -135,17 +143,16 @@ begin
     perform private._gate4a_raise('sqm_range_invalid');
   end if;
 
-  if array_length(_changed,1) is null then
-    -- No-op update: DTO marks no_op so server fn skips event.
+  if array_length(_changed, 1) is null then
     return jsonb_build_object(
       'ok', true,
-      'request_id',  _row.id,
+      'request_id',   _row.id,
       'workspace_id', _row.workspace_id,
-      'customer_id', _row.customer_id,
-      'event_type',  'customer_request.updated',
-      'subject_type','customer_request',
-      'subject_id',  _row.id,
-      'metadata',    jsonb_build_object('no_op', true)
+      'customer_id',  _row.customer_id,
+      'event_type',   'customer_request.updated',
+      'subject_type', 'customer_request',
+      'subject_id',   _row.id,
+      'metadata',     jsonb_build_object('no_op', true)
     );
   end if;
 
@@ -162,12 +169,19 @@ begin
 
   return jsonb_build_object(
     'ok', true,
-    'request_id',  _row.id,
+    'request_id',   _row.id,
     'workspace_id', _row.workspace_id,
-    'customer_id', _row.customer_id,
-    'event_type',  'customer_request.updated',
-    'subject_type','customer_request',
-    'subject_id',  _row.id,
-    'metadata',    jsonb_build_object('changed_fields', to_jsonb(_changed))
+    'customer_id',  _row.customer_id,
+    'event_type',   'customer_request.updated',
+    'subject_type', 'customer_request',
+    'subject_id',   _row.id,
+    'metadata',     jsonb_build_object('changed_fields', to_jsonb(_changed))
   );
-end $$;
+end;
+$$;
+
+-- Private core RPCs: no client grants.
+revoke all on function private._internal_gate4a_request_create(uuid, uuid, public.op_type, public.currency_code, public.visibility, numeric, numeric, int, int, text)
+  from public, anon, authenticated;
+revoke all on function private._internal_gate4a_request_update(uuid, uuid, public.op_type, public.currency_code, numeric, numeric, int, int, text[])
+  from public, anon, authenticated;
