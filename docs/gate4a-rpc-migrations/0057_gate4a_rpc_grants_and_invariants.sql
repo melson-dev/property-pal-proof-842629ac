@@ -330,6 +330,24 @@ begin
     raise exception 'gate4a.invariant_membership_helper_missing';
   end if;
 
+  -- INV-17: Catalog-based argument NAME and ORDER assertion for the
+  -- Gate 1 membership helper. INV-14 above proves the (uuid, uuid)
+  -- signature exists; because both args are uuid, signature shape alone
+  -- cannot prove order. pg_get_function_arguments() returns the canonical
+  -- parameter list including names. The Gate 1 contract is exactly
+  -- (_workspace_id uuid, _user_id uuid) — any other order or rename
+  -- aborts apply.
+  declare _helper_args text;
+  begin
+    select pg_get_function_arguments(
+             to_regprocedure('private._internal_is_workspace_member(uuid, uuid)'))
+      into _helper_args;
+    if lower(regexp_replace(_helper_args, '\s+', ' ', 'g'))
+       <> '_workspace_id uuid, _user_id uuid' then
+      raise exception 'gate4a.invariant_membership_helper_arg_order: got [%]', _helper_args;
+    end if;
+  end;
+
   -- INV-15: catalog-based SECURITY DEFINER + search_path = '' check for
   -- every Gate 4A function. proconfig is text[] of "key=value" entries.
   -- PostgreSQL stores an empty search_path as the literal entry
