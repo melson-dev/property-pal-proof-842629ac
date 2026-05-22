@@ -66,26 +66,61 @@ forbids `data._actor_user_id` / `data.actor_user_id`.
 | `setCustomerRequestVocabBuildingAgePrefs` | `server_gate4a_request_set_vocab_building_age_prefs` |
 | `listDefaultCustomerRequests` | `server_gate4a_request_default_list` |
 
-## app_events allow-list extension (planned, not applied)
+## Metadata allow-list (CANONICAL — aligned with SQL DTOs)
 
-`src/lib/app-events.server.ts` will gain 9 entries:
+This is the single source of truth for `app_events.metadata` keys
+emitted by `customer_request.*` events. SQL DTOs in 0053–0055 produce
+exactly these keys (plus the transient `no_op` / `slug_redacted`
+sentinels described below); the server fn drops any key not on this list
+before insert.
 
 ```ts
+// src/lib/app-events.server.ts — Gate 4A extension
 'customer_request.created':            [],
 'customer_request.updated':            ['changed_fields'],
-'customer_request.visibility_changed': ['from','to'],
-'customer_request.status_changed':     ['from_slug','to_slug'],
+'customer_request.visibility_changed': ['from', 'to'],
+'customer_request.status_changed':     ['from_slug', 'to_slug'],
 'customer_request.trashed':            ['reason'],
 'customer_request.restored':           [],
-'customer_request.areas_set':          ['preferred_count','excluded_count'],
-'customer_request.features_set':       ['required_count','excluded_count'],
-'customer_request.vocab_set':          ['category','count'],
+'customer_request.areas_set':          ['preferred_count', 'excluded_count'],
+'customer_request.features_set':       ['required_count', 'excluded_count'],
+'customer_request.vocab_set':          ['category', 'count'],
 ```
 
-Server fn drops any key not on this list before insert. If
-`dto.metadata.no_op === true`, the server fn skips
-`recordEventBestEffort` entirely (covers both `set_visibility` no-op and
-`update` no-op).
+### Sentinel keys (not persisted to `app_events.metadata`)
+
+- `no_op: true` — emitted by the SQL layer on visibility/status/update
+  no-ops. The server fn detects this and skips `recordEventBestEffort`
+  entirely. Never written to `app_events`.
+- `slug_redacted: true` (nested under `from_slug` / `to_slug`) — emitted
+  when the slug falls outside the approved set
+  (`open|paused|fulfilled|cancelled`). The server fn collapses any
+  `from_slug`/`to_slug` whose value is an object to the literal sentinel
+  string `'redacted'` (or drops it entirely; final choice locked in the
+  implementation PR, asserted by RPC-S9).
+
+### Value-level invariants (asserted by RPC-S8 / RPC-S9)
+
+- Status slugs in `from_slug` / `to_slug` are only one of:
+  `open`, `paused`, `fulfilled`, `cancelled`. Any other slug is
+  redacted before insert.
+- `from` / `to` for visibility carry only the `public.visibility` enum
+  text representation.
+- `reason` carries only the `public.trash_reason` enum text representation.
+- `category` (vocab_set) is one of: `purposes`, `property_types`,
+  `room_counts`, `floor_prefs`, `building_age_prefs` (the table-suffix
+  label, NOT the underlying `vocabulary_terms.category` value).
+- `count`, `preferred_count`, `excluded_count`, `required_count` are
+  non-negative integers.
+- `changed_fields` is a string array of column names only — no values.
+
+### Disallowed (must never appear)
+
+`budget_min`, `budget_max`, `min_gross_sqm`, `max_gross_sqm`,
+`currency_code`, `op_type`, `area_id`, `area_slug`, `area_name`,
+`feature_tag_id`, `feature_slug`, `feature_label`, `term_id`, `slug`,
+`name`, `email`, `phone`, `raw`, `payload`, `old`, `new`, or any
+free-text field.
 
 ## Typed error catalog (server → UI)
 
