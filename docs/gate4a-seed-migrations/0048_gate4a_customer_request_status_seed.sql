@@ -123,7 +123,7 @@ BEGIN
       'gate4a_seed.label_or_sort_drift: existing active target row(s) drift from expected values: %',
       v_drift;
   END IF;
-END
+END;
 $seed_pre$;
 
 -- ---------------------------------------------------------------------------
@@ -206,7 +206,7 @@ BEGIN
     RAISE EXCEPTION
       'gate4a_seed.post_value_mismatch: %', v_bad;
   END IF;
-END
+END;
 $seed_post$;
 
 COMMIT;

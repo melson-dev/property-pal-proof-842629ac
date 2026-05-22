@@ -65,6 +65,15 @@ unless explicitly noted.
 
 ---
 
+## Parseability / smoke tests
+
+| ID    | Assertion | How to run |
+|-------|-----------|------------|
+| S-14  | **Static scan — PL/pgSQL terminator correctness**: every `DO $$ ... $$` body in `0048` ends with `END;` (semicolon present) immediately before the closing dollar-quote tag. | Shell: `grep -n 'END$' docs/gate4a-seed-migrations/0048_gate4a_customer_request_status_seed.sql` → must return 0 lines. Confirm the two matches are `END IF;` inside the bodies, not bare `END` terminators. |
+| S-15  | **Live parse smoke** (preferred when a disposable DB is available): run 0048 inside a transaction that is always rolled back, with `ON_ERROR_STOP=1`. | `psql "..." -v ON_ERROR_STOP=1 -c "BEGIN; $(cat 0048) ROLLBACK;"` — must exit 0 with no stderr. |
+
+---
+
 ## Out-of-scope confirmations (must all remain true after 0048)
 
 - `app_events_event_type_check` unchanged.
