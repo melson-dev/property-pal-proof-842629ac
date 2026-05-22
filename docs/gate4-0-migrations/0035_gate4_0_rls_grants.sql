@@ -24,11 +24,14 @@ ALTER TABLE public.areas             ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.vocabulary_terms  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.feature_tag       ENABLE ROW LEVEL SECURITY;
 
--- Defense-in-depth: also FORCE RLS so table owners cannot accidentally
--- bypass it during local debugging.
-ALTER TABLE public.areas             FORCE ROW LEVEL SECURITY;
-ALTER TABLE public.vocabulary_terms  FORCE ROW LEVEL SECURITY;
-ALTER TABLE public.feature_tag       FORCE ROW LEVEL SECURITY;
+-- FORCE ROW LEVEL SECURITY is intentionally NOT used in Gate 4-0.
+-- A seed/admin RPC owner with BYPASSRLS is not yet designed or
+-- tested, and FORCE RLS would lock out the table owner (often the
+-- same role used by migration tooling and admin RPCs). Standard
+-- ENABLE RLS above is sufficient for the end-user posture; if a
+-- dedicated owner-with-BYPASSRLS pattern is introduced later,
+-- FORCE RLS can be added by a follow-up migration.
+
 
 -- ---------------------------------------------------------------------------
 -- Read policies for `authenticated`
