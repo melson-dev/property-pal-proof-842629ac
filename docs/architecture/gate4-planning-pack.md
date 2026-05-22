@@ -9,16 +9,23 @@ constrain decisions made now.
 
 All names below are proposals. Final names are locked at SQL gate, not here.
 
-> **Revision r2 — Codex clarifications applied.** Material changes:
-> visibility enum reduced to `private | workspace` for Gate 4; `workspace`
-> grants read-only (no edit); Talep is owner-private even when linked to a
-> workspace-readable customer; matcher must not leak existence/counts/scores
-> of inaccessible rows; vocabulary split into stable enums vs. mutable
-> lookup tables (`areas`, `feature_tag` are tables, not enums); explicit
-> ownership-at-create rule and re-derive-from-row rule for mutations;
-> full access matrix added; UI honesty note added; test matrix expanded.
-> Sections changed: §1, §2.1–2.2, §2.6, §3.1–3.2, §3.4, §3.8, §4, §5, §7,
-> §8, plus new §4.1 (access matrix) and §4.2 (UI honesty).
+> **Revision r3 — open decisions locked.** All §12 open questions now
+> resolved (see §12 for the locked state). Highlights: no separate
+> `portfolios` entity in Gate 4B (one record); `areas` seed at
+> country/province/district only (no mahalle, no PostGIS); `feature_tag`
+> references by uuid with indexed slug for UX/import; single embedded
+> malik in v1; no FX in Gate 4 (same-currency matching only, no FX
+> snapshot); locked v1 completeness allow-list; Customer Memory =
+> structured slots + `ai_summary`, no free-text journal (free-form notes
+> deferred to Gate 5 Activities); generic `resource_shares` table,
+> `resource_type='property'` only in v1; rate-limit posture documented
+> but not enforced for CRUD in Gate 4; dedicated
+> `docs/gate4-security/event-metadata-allowlist.md` owns the
+> `app_events.metadata` allow-list. Sections changed by r3: §3.1, §3.5,
+> §6, §7, §11, §12. Earlier r2 changes (visibility scope, read-only
+> workspace grant, Talep privacy, matcher no-leak, vocabulary split,
+> ownership/re-derive rules, access matrix, UI honesty, expanded test
+> matrix) remain in effect.
 
 ---
 
