@@ -18,7 +18,6 @@
 
 -- (no inner BEGIN; consolidated migration owns the single outer txn)
 
-begin;
 
 -- Caps (kept as IMMUTABLE SQL fns rather than CHECKs so the values are
 -- visible to both core RPCs and the public wrappers).
