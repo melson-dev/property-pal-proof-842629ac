@@ -174,6 +174,387 @@ export type Database = {
           },
         ]
       }
+      customer_request_areas_excluded: {
+        Row: {
+          area_id: string
+          created_at: string
+          request_id: string
+        }
+        Insert: {
+          area_id: string
+          created_at?: string
+          request_id: string
+        }
+        Update: {
+          area_id?: string
+          created_at?: string
+          request_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "customer_request_areas_excluded_area_id_fkey"
+            columns: ["area_id"]
+            isOneToOne: false
+            referencedRelation: "areas"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "customer_request_areas_excluded_request_id_fkey"
+            columns: ["request_id"]
+            isOneToOne: false
+            referencedRelation: "customer_requests"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      customer_request_areas_preferred: {
+        Row: {
+          area_id: string
+          created_at: string
+          request_id: string
+          weight: number
+        }
+        Insert: {
+          area_id: string
+          created_at?: string
+          request_id: string
+          weight?: number
+        }
+        Update: {
+          area_id?: string
+          created_at?: string
+          request_id?: string
+          weight?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "customer_request_areas_preferred_area_id_fkey"
+            columns: ["area_id"]
+            isOneToOne: false
+            referencedRelation: "areas"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "customer_request_areas_preferred_request_id_fkey"
+            columns: ["request_id"]
+            isOneToOne: false
+            referencedRelation: "customer_requests"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      customer_request_building_age_prefs: {
+        Row: {
+          created_at: string
+          request_id: string
+          term_id: string
+        }
+        Insert: {
+          created_at?: string
+          request_id: string
+          term_id: string
+        }
+        Update: {
+          created_at?: string
+          request_id?: string
+          term_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "customer_request_building_age_prefs_request_id_fkey"
+            columns: ["request_id"]
+            isOneToOne: false
+            referencedRelation: "customer_requests"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "customer_request_building_age_prefs_term_id_fkey"
+            columns: ["term_id"]
+            isOneToOne: false
+            referencedRelation: "vocabulary_terms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      customer_request_features_excluded: {
+        Row: {
+          created_at: string
+          feature_tag_id: string
+          request_id: string
+        }
+        Insert: {
+          created_at?: string
+          feature_tag_id: string
+          request_id: string
+        }
+        Update: {
+          created_at?: string
+          feature_tag_id?: string
+          request_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "customer_request_features_excluded_feature_tag_id_fkey"
+            columns: ["feature_tag_id"]
+            isOneToOne: false
+            referencedRelation: "feature_tag"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "customer_request_features_excluded_request_id_fkey"
+            columns: ["request_id"]
+            isOneToOne: false
+            referencedRelation: "customer_requests"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      customer_request_features_required: {
+        Row: {
+          created_at: string
+          feature_tag_id: string
+          request_id: string
+        }
+        Insert: {
+          created_at?: string
+          feature_tag_id: string
+          request_id: string
+        }
+        Update: {
+          created_at?: string
+          feature_tag_id?: string
+          request_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "customer_request_features_required_feature_tag_id_fkey"
+            columns: ["feature_tag_id"]
+            isOneToOne: false
+            referencedRelation: "feature_tag"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "customer_request_features_required_request_id_fkey"
+            columns: ["request_id"]
+            isOneToOne: false
+            referencedRelation: "customer_requests"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      customer_request_floor_prefs: {
+        Row: {
+          created_at: string
+          request_id: string
+          term_id: string
+        }
+        Insert: {
+          created_at?: string
+          request_id: string
+          term_id: string
+        }
+        Update: {
+          created_at?: string
+          request_id?: string
+          term_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "customer_request_floor_prefs_request_id_fkey"
+            columns: ["request_id"]
+            isOneToOne: false
+            referencedRelation: "customer_requests"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "customer_request_floor_prefs_term_id_fkey"
+            columns: ["term_id"]
+            isOneToOne: false
+            referencedRelation: "vocabulary_terms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      customer_request_property_types: {
+        Row: {
+          created_at: string
+          request_id: string
+          term_id: string
+        }
+        Insert: {
+          created_at?: string
+          request_id: string
+          term_id: string
+        }
+        Update: {
+          created_at?: string
+          request_id?: string
+          term_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "customer_request_property_types_request_id_fkey"
+            columns: ["request_id"]
+            isOneToOne: false
+            referencedRelation: "customer_requests"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "customer_request_property_types_term_id_fkey"
+            columns: ["term_id"]
+            isOneToOne: false
+            referencedRelation: "vocabulary_terms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      customer_request_purposes: {
+        Row: {
+          created_at: string
+          request_id: string
+          term_id: string
+        }
+        Insert: {
+          created_at?: string
+          request_id: string
+          term_id: string
+        }
+        Update: {
+          created_at?: string
+          request_id?: string
+          term_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "customer_request_purposes_request_id_fkey"
+            columns: ["request_id"]
+            isOneToOne: false
+            referencedRelation: "customer_requests"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "customer_request_purposes_term_id_fkey"
+            columns: ["term_id"]
+            isOneToOne: false
+            referencedRelation: "vocabulary_terms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      customer_request_room_counts: {
+        Row: {
+          created_at: string
+          request_id: string
+          term_id: string
+        }
+        Insert: {
+          created_at?: string
+          request_id: string
+          term_id: string
+        }
+        Update: {
+          created_at?: string
+          request_id?: string
+          term_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "customer_request_room_counts_request_id_fkey"
+            columns: ["request_id"]
+            isOneToOne: false
+            referencedRelation: "customer_requests"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "customer_request_room_counts_term_id_fkey"
+            columns: ["term_id"]
+            isOneToOne: false
+            referencedRelation: "vocabulary_terms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      customer_requests: {
+        Row: {
+          budget_max: number | null
+          budget_min: number | null
+          created_at: string
+          created_by: string
+          currency_code: Database["public"]["Enums"]["currency_code"]
+          customer_id: string
+          deleted_at: string | null
+          deleted_by: string | null
+          id: string
+          max_gross_sqm: number | null
+          min_gross_sqm: number | null
+          op_type: Database["public"]["Enums"]["op_type"]
+          owner_user_id: string
+          purge_after: string | null
+          status_term_id: string
+          updated_at: string
+          updated_by: string
+          visibility: Database["public"]["Enums"]["visibility"]
+          workspace_id: string
+        }
+        Insert: {
+          budget_max?: number | null
+          budget_min?: number | null
+          created_at?: string
+          created_by: string
+          currency_code: Database["public"]["Enums"]["currency_code"]
+          customer_id: string
+          deleted_at?: string | null
+          deleted_by?: string | null
+          id?: string
+          max_gross_sqm?: number | null
+          min_gross_sqm?: number | null
+          op_type: Database["public"]["Enums"]["op_type"]
+          owner_user_id: string
+          purge_after?: string | null
+          status_term_id: string
+          updated_at?: string
+          updated_by: string
+          visibility?: Database["public"]["Enums"]["visibility"]
+          workspace_id: string
+        }
+        Update: {
+          budget_max?: number | null
+          budget_min?: number | null
+          created_at?: string
+          created_by?: string
+          currency_code?: Database["public"]["Enums"]["currency_code"]
+          customer_id?: string
+          deleted_at?: string | null
+          deleted_by?: string | null
+          id?: string
+          max_gross_sqm?: number | null
+          min_gross_sqm?: number | null
+          op_type?: Database["public"]["Enums"]["op_type"]
+          owner_user_id?: string
+          purge_after?: string | null
+          status_term_id?: string
+          updated_at?: string
+          updated_by?: string
+          visibility?: Database["public"]["Enums"]["visibility"]
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "customer_requests_customer_fk"
+            columns: ["customer_id"]
+            isOneToOne: false
+            referencedRelation: "customers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "customer_requests_status_term_fk"
+            columns: ["status_term_id"]
+            isOneToOne: false
+            referencedRelation: "vocabulary_terms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       customers: {
         Row: {
           account_owner_user_id: string | null
