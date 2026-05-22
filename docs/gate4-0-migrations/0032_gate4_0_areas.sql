@@ -19,7 +19,7 @@
 BEGIN;
 
 CREATE TABLE public.areas (
-  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  id             uuid PRIMARY KEY DEFAULT extensions.gen_random_uuid(),
   parent_id      uuid REFERENCES public.areas(id) ON DELETE RESTRICT,
   level          public.area_level NOT NULL,
   name           text NOT NULL,
@@ -30,7 +30,15 @@ CREATE TABLE public.areas (
   deleted_at     timestamptz,
   deleted_reason text,
 
-  CONSTRAINT areas_slug_chk CHECK (slug ~ '^[a-z0-9][a-z0-9_-]*$')
+  CONSTRAINT areas_slug_chk CHECK (slug ~ '^[a-z0-9][a-z0-9_-]*$'),
+
+  -- Hygiene length CHECKs (immutable string-shape only, not row-shape):
+  --   * name           1..160  -- covers all real-world TR district/province names with margin
+  --   * code           <= 32   -- TR plate codes are 2 chars; 32 leaves room for future ISO-style codes
+  --   * deleted_reason <= 200  -- matches Gate 3 trash-reason convention
+  CONSTRAINT areas_name_len_chk           CHECK (char_length(name) BETWEEN 1 AND 160),
+  CONSTRAINT areas_code_len_chk           CHECK (code IS NULL OR char_length(code) <= 32),
+  CONSTRAINT areas_deleted_reason_len_chk CHECK (deleted_reason IS NULL OR char_length(deleted_reason) <= 200)
 );
 
 -- Root rows: parent_id IS NULL. Uniqueness on (level, slug).
