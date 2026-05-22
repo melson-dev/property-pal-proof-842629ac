@@ -375,5 +375,3 @@ end;
 $$;
 
 commit;
-
-commit;
