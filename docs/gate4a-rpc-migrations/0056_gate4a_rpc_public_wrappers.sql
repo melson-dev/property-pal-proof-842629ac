@@ -17,7 +17,7 @@
 -- ============================================================================
 -- create
 -- ============================================================================
-begin;
+-- (no inner BEGIN; consolidated migration owns the single outer txn)
 
 create or replace function public.server_gate4a_request_create(
   _actor_user_id   uuid,
