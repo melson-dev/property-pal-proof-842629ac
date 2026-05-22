@@ -11,12 +11,13 @@
 -- Apply atomically. If the constraint already exists with the same name
 -- and definition, this is a no-op.
 
-begin;
+-- (no inner BEGIN; consolidated migration owns the single outer txn)
 
 do $$
 declare
   _has_constraint boolean;
   _existing_def   text;
+  _is_validated   boolean;
 begin
   select exists (
     select 1
@@ -29,8 +30,8 @@ begin
   ) into _has_constraint;
 
   if _has_constraint then
-    select pg_get_constraintdef(c.oid)
-      into _existing_def
+    select pg_get_constraintdef(c.oid), c.convalidated
+      into _existing_def, _is_validated
       from pg_constraint c
       join pg_class      t on t.oid = c.conrelid
       join pg_namespace  n on n.oid = t.relnamespace
@@ -45,6 +46,13 @@ begin
     then
       raise exception 'gate4a.invariant_weight_check_drift: existing definition = %', _existing_def;
     end if;
+
+    -- A NOT VALID constraint silently lets pre-existing bad rows survive
+    -- and provides no real backstop. Abort with a typed error so the
+    -- operator either runs `VALIDATE CONSTRAINT` first or drops + recreates.
+    if not _is_validated then
+      raise exception 'gate4a.invariant_weight_check_not_validated: constraint exists but convalidated = false';
+    end if;
   else
     alter table public.customer_request_areas_preferred
       add constraint customer_request_areas_preferred_weight_range_chk
@@ -53,4 +61,4 @@ begin
 end;
 $$;
 
-commit;
+-- (no inner COMMIT; consolidated migration owns the single outer txn)
