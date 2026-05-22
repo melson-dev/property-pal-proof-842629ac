@@ -456,4 +456,4 @@ revoke all on function private._internal_gate4a_request_set_vocab_room_counts(uu
 revoke all on function private._internal_gate4a_request_set_vocab_floor_prefs(uuid, uuid, jsonb)         from public, anon, authenticated;
 revoke all on function private._internal_gate4a_request_set_vocab_building_age_prefs(uuid, uuid, jsonb)  from public, anon, authenticated;
 
-commit;
+-- (no inner COMMIT; consolidated migration owns the single outer txn)
