@@ -85,7 +85,7 @@ BEGIN
 
   -- (A.2) Extract every single-quoted literal in the existing definition,
   -- dedupe + sort, and compare EXACTLY to the expected 15-element set.
-  SELECT array_agg(DISTINCT m[1] ORDER BY m[1])
+  SELECT array_agg(DISTINCT m[1] COLLATE "C" ORDER BY m[1] COLLATE "C")
     INTO v_actual_current
   FROM regexp_matches(v_def, '''([^'']+)''', 'g') AS m;
 
