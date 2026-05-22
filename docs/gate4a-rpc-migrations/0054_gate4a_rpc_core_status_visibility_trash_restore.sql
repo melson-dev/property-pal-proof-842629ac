@@ -4,7 +4,7 @@
 -- private REVOKE at the bottom.
 
 -- _internal_gate4a_request_set_status
-begin;
+-- (no inner BEGIN; consolidated migration owns the single outer txn)
 
 create or replace function private._internal_gate4a_request_set_status(
   _actor_user_id uuid,
