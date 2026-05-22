@@ -50,9 +50,10 @@ Tenant + actor boundaries:
   (e.g. one `sale` search and one `rent` search, or two budget bands).
   - Uniqueness constraint: none on `(customer_id, op_type)` in 4A. Re-evaluate after first real usage data.
 - **Trash/restore propagation when the linked customer is trashed:**
-  - Trashing a customer **does NOT** auto-trash their Talep rows.
-  - Instead, Talep SELECT policy treats Talep linked to a trashed customer as **hidden from default lists** (filter `customers.deleted_at is null` in the read path used by lists). Trash views for admins follow the same Gate 3 pattern as `contacts_select_trash`/`customers_select_trash`.
-  - Restore of the customer makes its Talep visible again automatically; Talep `deleted_at` is independent.
+- **Trash/restore propagation when the linked customer is trashed — separation of concerns:**
+  - **Core `customer_requests` RLS is purely about Talep access.** Owner can still read their own Talep even when the linked customer is trashed. Workspace-visible Talep remain workspace-visible. Linked-customer trash does NOT auto-trash Talep, does NOT mutate `customer_requests.deleted_at`, and does NOT remove owner access.
+  - **Default-list filtering is a separate concern**, implemented in list/query helpers (server functions or views used by lists), NOT in core RLS. Default lists MAY hide Talep whose linked customer is trashed; a trash/archive view can opt in to showing them.
+  - Restore of the customer makes its Talep visible in default lists again automatically; Talep `deleted_at` was never touched.
   - Hard-delete of a customer is blocked while non-trashed Talep exist (enforced in customer trash/purge RPC, not in 4A scope — flagged as cross-gate dependency for the future customer purge workflow).
 - **No denormalization onto `customers`:** do NOT copy `budget_*`, `op_type`, `purpose_*`, area preferences, feature preferences, or summary text onto `customers`. Those live only on `customer_requests` and its join tables.
 
