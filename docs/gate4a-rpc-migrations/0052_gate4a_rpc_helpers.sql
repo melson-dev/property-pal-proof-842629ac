@@ -153,4 +153,4 @@ revoke all on function private._gate4a_safe_status_slug(text)                   
 --   * No server_gate4a_* body contains 'auth.uid' or 'current_user_'.
 --   * Every SECURITY DEFINER body has SET search_path = ''.
 
-commit;
+-- (no inner COMMIT; consolidated migration owns the single outer txn)
