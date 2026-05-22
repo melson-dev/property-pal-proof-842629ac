@@ -80,6 +80,7 @@ client). No production data is touched.
 | V-H7 | `anon` has no SELECT grant | `has_table_privilege('anon', 'public.<tbl>', 'SELECT')` is false for each table. |
 | V-H8 | `areas` hygiene length CHECKs present | `pg_constraint` contains `areas_name_len_chk`, `areas_code_len_chk`, `areas_deleted_reason_len_chk` with the limits documented in `0032`. Negative tests: insert with `name` length 0 or 161, `code` length 33, `deleted_reason` length 201 each rejected. |
 | V-H9 | Seed manifest references the approved Gate 1 helper | Static `rg` over `docs/gate4-0-migrations/0034_gate4_0_seed_manifest.md` finds `private._internal_is_platform_admin` and finds **zero** occurrences of `public.is_platform_admin(`. Same scan applied to `docs/gate4-0-migrations/*.sql`. |
+| V-H10 | `set_updated_at` triggers bind the existing Gate 1 helper at `private.tg_set_updated_at` | For each of `tg_vocabulary_terms_set_updated_at` (on `public.vocabulary_terms`), `tg_areas_set_updated_at` (on `public.areas`), `tg_feature_tag_set_updated_at` (on `public.feature_tag`): `pg_trigger` joined to `pg_proc`/`pg_namespace` shows the bound function is `private.tg_set_updated_at`. Static `rg` over `docs/gate4-0-migrations/*.sql` finds **zero** occurrences of `public.tg_set_updated_at(` and **zero** `EXECUTE FUNCTION public.tg_set_updated_at`. |
 
 
 ---
