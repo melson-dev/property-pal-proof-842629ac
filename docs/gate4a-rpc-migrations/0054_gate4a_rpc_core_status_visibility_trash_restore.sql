@@ -1,5 +1,7 @@
 -- REVIEW-ONLY. Do NOT copy into supabase/migrations/.
 -- Gate 4A — status / visibility / trash / restore core RPCs.
+-- Hardening: search_path = '', full qualification, `end;` terminator,
+-- private REVOKE at the bottom.
 
 -- _internal_gate4a_request_set_status
 create or replace function private._internal_gate4a_request_set_status(
@@ -9,7 +11,7 @@ create or replace function private._internal_gate4a_request_set_status(
 ) returns jsonb
   language plpgsql
   security definer
-  set search_path = public, private
+  set search_path = ''
 as $$
 declare
   _row public.customer_requests;
@@ -25,19 +27,19 @@ begin
   perform private._gate4a_assert_workspace_member(_actor_user_id, _row.workspace_id);
   if _row.owner_user_id <> _actor_user_id then perform private._gate4a_raise('not_owner');       end if;
 
-  _to_term  := private._gate4a_resolve_status_term(_status_slug);
+  _to_term   := private._gate4a_resolve_status_term(_status_slug);
   _from_slug := private._gate4a_status_slug_for(_row.status_term_id);
 
   if _to_term = _row.status_term_id then
     return jsonb_build_object(
       'ok', true,
-      'request_id', _row.id,
+      'request_id',   _row.id,
       'workspace_id', _row.workspace_id,
-      'customer_id', _row.customer_id,
-      'event_type', 'customer_request.status_changed',
-      'subject_type','customer_request',
-      'subject_id', _row.id,
-      'metadata', jsonb_build_object('no_op', true)
+      'customer_id',  _row.customer_id,
+      'event_type',   'customer_request.status_changed',
+      'subject_type', 'customer_request',
+      'subject_id',   _row.id,
+      'metadata',     jsonb_build_object('no_op', true)
     );
   end if;
 
@@ -49,18 +51,25 @@ begin
 
   return jsonb_build_object(
     'ok', true,
-    'request_id', _row.id,
+    'request_id',   _row.id,
     'workspace_id', _row.workspace_id,
-    'customer_id', _row.customer_id,
-    'event_type', 'customer_request.status_changed',
-    'subject_type','customer_request',
-    'subject_id', _row.id,
+    'customer_id',  _row.customer_id,
+    'event_type',   'customer_request.status_changed',
+    'subject_type', 'customer_request',
+    'subject_id',   _row.id,
     'metadata', jsonb_build_object(
-      'from_slug', case when private._gate4a_safe_status_slug(_from_slug) is not null then to_jsonb(_from_slug) else jsonb_build_object('slug_redacted', true) end,
-      'to_slug',   case when private._gate4a_safe_status_slug(_status_slug) is not null then to_jsonb(_status_slug) else jsonb_build_object('slug_redacted', true) end
+      'from_slug',
+        case when private._gate4a_safe_status_slug(_from_slug) is not null
+             then to_jsonb(_from_slug)
+             else jsonb_build_object('slug_redacted', true) end,
+      'to_slug',
+        case when private._gate4a_safe_status_slug(_status_slug) is not null
+             then to_jsonb(_status_slug)
+             else jsonb_build_object('slug_redacted', true) end
     )
   );
-end $$;
+end;
+$$;
 
 -- _internal_gate4a_request_set_visibility
 create or replace function private._internal_gate4a_request_set_visibility(
@@ -70,7 +79,7 @@ create or replace function private._internal_gate4a_request_set_visibility(
 ) returns jsonb
   language plpgsql
   security definer
-  set search_path = public, private
+  set search_path = ''
 as $$
 declare _row public.customer_requests; _from public.visibility;
 begin
@@ -89,13 +98,13 @@ begin
     -- No-op: do not bump updated_at; server fn skips event.
     return jsonb_build_object(
       'ok', true,
-      'request_id', _row.id,
+      'request_id',   _row.id,
       'workspace_id', _row.workspace_id,
-      'customer_id', _row.customer_id,
-      'event_type', 'customer_request.visibility_changed',
-      'subject_type','customer_request',
-      'subject_id', _row.id,
-      'metadata', jsonb_build_object('no_op', true)
+      'customer_id',  _row.customer_id,
+      'event_type',   'customer_request.visibility_changed',
+      'subject_type', 'customer_request',
+      'subject_id',   _row.id,
+      'metadata',     jsonb_build_object('no_op', true)
     );
   end if;
 
@@ -107,15 +116,16 @@ begin
 
   return jsonb_build_object(
     'ok', true,
-    'request_id', _row.id,
+    'request_id',   _row.id,
     'workspace_id', _row.workspace_id,
-    'customer_id', _row.customer_id,
-    'event_type', 'customer_request.visibility_changed',
-    'subject_type','customer_request',
-    'subject_id', _row.id,
-    'metadata', jsonb_build_object('from', _from::text, 'to', _visibility::text)
+    'customer_id',  _row.customer_id,
+    'event_type',   'customer_request.visibility_changed',
+    'subject_type', 'customer_request',
+    'subject_id',   _row.id,
+    'metadata',     jsonb_build_object('from', _from::text, 'to', _visibility::text)
   );
-end $$;
+end;
+$$;
 
 -- _internal_gate4a_request_trash
 create or replace function private._internal_gate4a_request_trash(
@@ -125,7 +135,7 @@ create or replace function private._internal_gate4a_request_trash(
 ) returns jsonb
   language plpgsql
   security definer
-  set search_path = public, private
+  set search_path = ''
 as $$
 declare _row public.customer_requests;
 begin
@@ -149,15 +159,16 @@ begin
 
   return jsonb_build_object(
     'ok', true,
-    'request_id', _row.id,
+    'request_id',   _row.id,
     'workspace_id', _row.workspace_id,
-    'customer_id', _row.customer_id,
-    'event_type', 'customer_request.trashed',
-    'subject_type','customer_request',
-    'subject_id', _row.id,
-    'metadata', jsonb_build_object('reason', _reason::text)
+    'customer_id',  _row.customer_id,
+    'event_type',   'customer_request.trashed',
+    'subject_type', 'customer_request',
+    'subject_id',   _row.id,
+    'metadata',     jsonb_build_object('reason', _reason::text)
   );
-end $$;
+end;
+$$;
 
 -- _internal_gate4a_request_restore
 create or replace function private._internal_gate4a_request_restore(
@@ -166,7 +177,7 @@ create or replace function private._internal_gate4a_request_restore(
 ) returns jsonb
   language plpgsql
   security definer
-  set search_path = public, private
+  set search_path = ''
 as $$
 declare _row public.customer_requests;
 begin
@@ -176,7 +187,6 @@ begin
   select * into _row from public.customer_requests where id = _request_id for update;
   if not found                          then perform private._gate4a_raise('request_not_found');  end if;
   if _row.deleted_at is null            then perform private._gate4a_raise('request_not_trashed'); end if;
-  -- Re-asserts membership; if owner was removed from workspace this fails.
   perform private._gate4a_assert_workspace_member(_actor_user_id, _row.workspace_id);
   if _row.owner_user_id <> _actor_user_id then perform private._gate4a_raise('not_owner'); end if;
 
@@ -191,12 +201,18 @@ begin
 
   return jsonb_build_object(
     'ok', true,
-    'request_id', _row.id,
+    'request_id',   _row.id,
     'workspace_id', _row.workspace_id,
-    'customer_id', _row.customer_id,
-    'event_type', 'customer_request.restored',
-    'subject_type','customer_request',
-    'subject_id', _row.id,
-    'metadata', jsonb_build_object()
+    'customer_id',  _row.customer_id,
+    'event_type',   'customer_request.restored',
+    'subject_type', 'customer_request',
+    'subject_id',   _row.id,
+    'metadata',     jsonb_build_object()
   );
-end $$;
+end;
+$$;
+
+revoke all on function private._internal_gate4a_request_set_status(uuid, uuid, text)         from public, anon, authenticated;
+revoke all on function private._internal_gate4a_request_set_visibility(uuid, uuid, public.visibility) from public, anon, authenticated;
+revoke all on function private._internal_gate4a_request_trash(uuid, uuid, public.trash_reason)       from public, anon, authenticated;
+revoke all on function private._internal_gate4a_request_restore(uuid, uuid)                          from public, anon, authenticated;
