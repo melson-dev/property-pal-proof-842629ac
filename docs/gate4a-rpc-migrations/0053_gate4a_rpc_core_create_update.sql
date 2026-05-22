@@ -188,4 +188,4 @@ revoke all on function private._internal_gate4a_request_create(uuid, uuid, publi
 revoke all on function private._internal_gate4a_request_update(uuid, uuid, public.op_type, public.currency_code, numeric, numeric, int, int, text[])
   from public, anon, authenticated;
 
-commit;
+-- (no inner COMMIT; consolidated migration owns the single outer txn)
