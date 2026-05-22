@@ -59,7 +59,7 @@ CREATE INDEX vocabulary_terms_category_active_idx
 CREATE TRIGGER tg_vocabulary_terms_set_updated_at
   BEFORE UPDATE ON public.vocabulary_terms
   FOR EACH ROW
-  EXECUTE FUNCTION public.tg_set_updated_at();
+  EXECUTE FUNCTION private.tg_set_updated_at();
 
 COMMIT;
 
