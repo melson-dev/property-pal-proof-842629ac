@@ -15,9 +15,13 @@
 --
 -- Validation method:
 --   Phase A and Phase C parse pg_get_constraintdef(...) by extracting all
---   single-quoted literals via regexp_matches, deduping, sorting, and
---   comparing to the expected sorted array EXACTLY (no subset checks).
---   Drift (missing OR extra slugs) aborts with a typed error.
+--   single-quoted literals via regexp_matches, deduping, sorting under
+--   COLLATE "C" (binary/ASCII, collation-independent), and comparing to
+--   the expected sorted array EXACTLY (no subset checks). Drift (missing
+--   OR extra slugs) aborts with a typed error. COLLATE "C" is required
+--   because the DB's default collation places '_' (0x5F) before '.' (0x2E),
+--   which would otherwise reorder 'customer_request.*' relative to
+--   'customer.*' and produce a false post_set_drift.
 --
 -- DO blocks use `END;` before the dollar-quote terminator (Gate 4A seed
 -- parse lesson applied).
