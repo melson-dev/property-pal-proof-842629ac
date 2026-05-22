@@ -4,7 +4,7 @@
 -- private REVOKE at the bottom.
 
 -- _internal_gate4a_request_set_status
-begin;
+-- (no inner BEGIN; consolidated migration owns the single outer txn)
 
 create or replace function private._internal_gate4a_request_set_status(
   _actor_user_id uuid,
@@ -219,4 +219,4 @@ revoke all on function private._internal_gate4a_request_set_visibility(uuid, uui
 revoke all on function private._internal_gate4a_request_trash(uuid, uuid, public.trash_reason)       from public, anon, authenticated;
 revoke all on function private._internal_gate4a_request_restore(uuid, uuid)                          from public, anon, authenticated;
 
-commit;
+-- (no inner COMMIT; consolidated migration owns the single outer txn)

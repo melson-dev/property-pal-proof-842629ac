@@ -10,14 +10,14 @@
 --   * All private helpers REVOKE EXECUTE from public/anon/authenticated.
 --
 -- ATOMIC APPLY (review-only note): when this pack is promoted to a real
--- migration, 0052..0057 must be applied as ONE atomic transaction. Either
---   (a) consolidate 0052..0057 into a single migration file with one
---       outer BEGIN/COMMIT (preferred — mirrors prior gates), OR
---   (b) keep separate files and rely on the per-file BEGIN/COMMIT below
---       PLUS a wrapper script that aborts on first error.
--- Partial install of the public wrapper surface is NOT acceptable.
+-- migration, 0052..0057 (+ 0060) MUST be consolidated into ONE migration
+-- file with EXACTLY ONE outer `BEGIN;` and ONE outer `COMMIT;`. This
+-- fragment intentionally has NO inner BEGIN/COMMIT. Partial install of
+-- the public wrapper surface is NOT acceptable. `psql --single-transaction`
+-- across multiple files with inner commits is NOT acceptable for this pack.
 
-begin;
+-- (no inner BEGIN; consolidated migration owns the single outer txn)
+
 
 -- Caps (kept as IMMUTABLE SQL fns rather than CHECKs so the values are
 -- visible to both core RPCs and the public wrappers).
@@ -152,4 +152,4 @@ revoke all on function private._gate4a_safe_status_slug(text)                   
 --   * No server_gate4a_* body contains 'auth.uid' or 'current_user_'.
 --   * Every SECURITY DEFINER body has SET search_path = ''.
 
-commit;
+-- (no inner COMMIT; consolidated migration owns the single outer txn)

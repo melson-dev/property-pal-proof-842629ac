@@ -34,32 +34,45 @@ Memory, no Activities.
 
 ## Atomic apply contract (CRITICAL)
 
-**0052..0057 must be applied atomically as a single transaction.** Partial
-install of the `public.server_gate4a_*` wrapper surface is NOT acceptable
-under any circumstance. Two acceptable apply shapes:
+**0052..0057 (+ 0060) MUST be applied as ONE consolidated migration file
+with EXACTLY ONE outer `BEGIN;` at the top and EXACTLY ONE outer
+`COMMIT;` at the bottom.** Partial install of the
+`public.server_gate4a_*` wrapper surface is NOT acceptable under any
+circumstance.
 
-1. **Preferred — one consolidated migration.** Concatenate 0052..0057 into
-   one `supabase/migrations/<ts>_gate4a_rpc.sql` file wrapped in a single
-   outer `BEGIN; ... COMMIT;` (this matches how prior gates were applied,
-   e.g. Gate 3 0027/0028). The per-file `BEGIN/COMMIT` markers in
-   0052..0057 are stripped during consolidation so the whole pack runs in
-   one transaction.
-2. **Acceptable fallback — separate files + abort-on-error.** Keep
-   0052..0057 as six separate migration files (each already wrapped in
-   its own `BEGIN; ... COMMIT;`) and run them under a wrapper that aborts
-   on the first error (e.g. `psql --single-transaction
-   --variable=ON_ERROR_STOP=1`). This still gives all-or-nothing semantics
-   because the wrapper opens an outer transaction.
+**Mandatory apply shape (the only acceptable shape):**
 
-`0060_gate4a_area_weight_check.sql` may be applied either inside the same
-consolidated migration or as a follow-up; it has no ordering dependency
-on the wrapper surface.
+1. Concatenate, in order, the bodies of:
+   - `0052_gate4a_rpc_helpers.sql`
+   - `0053_gate4a_rpc_core_create_update.sql`
+   - `0054_gate4a_rpc_core_status_visibility_trash_restore.sql`
+   - `0055_gate4a_rpc_core_set_prefs.sql`
+   - `0056_gate4a_rpc_public_wrappers.sql`
+   - `0057_gate4a_rpc_grants_and_invariants.sql`
+   - `0060_gate4a_area_weight_check.sql`
+   into one `supabase/migrations/<ts>_gate4a_rpc.sql` file.
+2. Prepend a single `BEGIN;` and append a single `COMMIT;`.
+3. The fragments above intentionally contain NO inner `BEGIN;` /
+   `COMMIT;` — they are pure body sections so consolidation is a literal
+   concatenation. RPC-PS7 (see `0058_gate4a_rpc_tests.md`) asserts this.
 
-If the apply fails mid-way, the immediate-revoke pattern in 0056 (each
-wrapper is REVOKEd / GRANTed to `service_role` directly after `CREATE`)
-already guarantees that any wrapper that DID make it into `pg_proc`
-before the failure has no client-facing grant. The atomic-apply rule
-above is the second line of defense.
+**Explicitly NOT acceptable:**
+
+- Running 0052..0057 as separate migration files (whether under
+  `supabase db push`, `psql --single-transaction`, or any wrapper).
+  Each separate file would commit independently — if 0056 commits and a
+  later invariant in 0057 fails, the `public.server_gate4a_*` wrappers
+  would remain installed even though the immediate REVOKE in 0056 has
+  already locked them to `service_role`. The all-or-nothing install
+  contract requires the wrappers themselves to disappear on rollback.
+- Any apply that produces more than one COMMIT for this pack.
+
+If the consolidated apply fails at any point (parse error, invariant
+violation, late forced failure in tests), the single outer transaction
+rolls back and ZERO `public.server_gate4a_*` wrappers, ZERO
+`private._internal_gate4a_*` core RPCs, and ZERO Gate 4A CHECK
+constraints from this pack remain in the database. RPC-S22 in
+`0058_gate4a_rpc_tests.md` proves this with a forced late failure.
 
 ## Architectural rules (locked from rpc planning pack)
 
