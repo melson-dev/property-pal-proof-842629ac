@@ -53,10 +53,7 @@ export function useCurrentWorkspace() {
 
 const ADMIN_ROLES = new Set(['owner', 'admin']);
 export function isAdminRole(role?: string | null): boolean {
-  return !!read(role) && ADMIN_ROLES.has(role as string);
-}
-function read(v?: string | null) {
-  return v;
+  return !!role && ADMIN_ROLES.has(role);
 }
 
 export function isSoloWorkspace(ws?: WorkspaceMembership | null): boolean {
