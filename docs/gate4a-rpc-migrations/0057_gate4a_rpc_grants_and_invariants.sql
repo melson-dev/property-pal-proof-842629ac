@@ -251,4 +251,129 @@ begin
 end;
 $$;
 
+-- ===== INV-12 .. INV-16: exact-set & helper-signature invariants ===========
+do $$
+declare
+  expected_public  text[] := array[
+    'server_gate4a_request_create',
+    'server_gate4a_request_update',
+    'server_gate4a_request_set_status',
+    'server_gate4a_request_set_visibility',
+    'server_gate4a_request_trash',
+    'server_gate4a_request_restore',
+    'server_gate4a_request_set_areas',
+    'server_gate4a_request_set_features',
+    'server_gate4a_request_set_vocab_purposes',
+    'server_gate4a_request_set_vocab_property_types',
+    'server_gate4a_request_set_vocab_room_counts',
+    'server_gate4a_request_set_vocab_floor_prefs',
+    'server_gate4a_request_set_vocab_building_age_prefs',
+    'server_gate4a_request_default_list'
+  ];
+  expected_private text[] := array[
+    '_internal_gate4a_request_create',
+    '_internal_gate4a_request_update',
+    '_internal_gate4a_request_set_status',
+    '_internal_gate4a_request_set_visibility',
+    '_internal_gate4a_request_trash',
+    '_internal_gate4a_request_restore',
+    '_internal_gate4a_request_set_areas',
+    '_internal_gate4a_request_set_features',
+    '_internal_gate4a_request_set_vocab_purposes',
+    '_internal_gate4a_request_set_vocab_property_types',
+    '_internal_gate4a_request_set_vocab_room_counts',
+    '_internal_gate4a_request_set_vocab_floor_prefs',
+    '_internal_gate4a_request_set_vocab_building_age_prefs'
+  ];
+  actual_public  text[];
+  actual_private text[];
+  missing text[];
+  extra   text[];
+  bad     text;
+begin
+  -- INV-12: exact public.server_gate4a_* name set.
+  select coalesce(array_agg(p.proname order by p.proname), '{}') into actual_public
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and p.proname like 'server_gate4a\_%' escape '\';
+
+  select coalesce(array_agg(x order by x), '{}') into missing
+    from unnest(expected_public) x where x <> all(actual_public);
+  select coalesce(array_agg(x order by x), '{}') into extra
+    from unnest(actual_public) x where x <> all(expected_public);
+  if array_length(missing, 1) is not null then
+    raise exception 'gate4a.invariant_public_wrapper_missing: %', missing;
+  end if;
+  if array_length(extra, 1) is not null then
+    raise exception 'gate4a.invariant_public_wrapper_extra: %', extra;
+  end if;
+
+  -- INV-13: exact private._internal_gate4a_request_* name set.
+  select coalesce(array_agg(p.proname order by p.proname), '{}') into actual_private
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'private' and p.proname like '_internal_gate4a_request\_%' escape '\';
+
+  select coalesce(array_agg(x order by x), '{}') into missing
+    from unnest(expected_private) x where x <> all(actual_private);
+  select coalesce(array_agg(x order by x), '{}') into extra
+    from unnest(actual_private) x where x <> all(expected_private);
+  if array_length(missing, 1) is not null then
+    raise exception 'gate4a.invariant_private_core_missing: %', missing;
+  end if;
+  if array_length(extra, 1) is not null then
+    raise exception 'gate4a.invariant_private_core_extra: %', extra;
+  end if;
+
+  -- INV-14: Gate 1 workspace membership helper exists with exact
+  -- signature (_workspace_id uuid, _user_id uuid). Resolved via
+  -- to_regprocedure so a typo or signature drift fails apply.
+  if to_regprocedure('private._internal_is_workspace_member(uuid, uuid)') is null then
+    raise exception 'gate4a.invariant_membership_helper_missing';
+  end if;
+
+  -- INV-15: catalog-based SECURITY DEFINER + search_path = '' check for
+  -- every Gate 4A function. proconfig is text[] of "key=value" entries.
+  -- PostgreSQL stores an empty search_path as the literal entry
+  -- 'search_path=""'. We accept only that form (or the bare 'search_path='
+  -- fallback some PG versions emit). We REJECT any value containing the
+  -- substring 'public' or 'private' to catch drift like
+  -- 'search_path=public, private'.
+  for bad in
+    select n.nspname || '.' || p.proname
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+     where (
+            (n.nspname = 'public'  and p.proname like 'server_gate4a\_%'       escape '\')
+         or (n.nspname = 'private' and p.proname like '_internal_gate4a\_%'    escape '\')
+         or (n.nspname = 'private' and p.proname like '_gate4a\_%'             escape '\')
+           )
+       and p.prosecdef = true
+       and (
+         p.proconfig is null
+         or not exists (
+           select 1 from unnest(p.proconfig) c
+            where c in ('search_path=', 'search_path=""', 'search_path='''''')
+         )
+         or exists (
+           select 1 from unnest(p.proconfig) c
+            where c like 'search_path=%'
+              and (lower(c) like '%public%' or lower(c) like '%private%')
+         )
+       )
+  loop
+    raise exception 'gate4a.invariant_proconfig_search_path: %', bad;
+  end loop;
+
+  -- INV-16: Gate 4A is forbidden from persisting sentinel metadata to
+  -- app_events. This is enforced by the server-fn layer (see 0059), but
+  -- this DO block documents the contract for SQL reviewers:
+  --   * metadata.no_op is a transient server-fn control signal only.
+  --   * metadata.slug_redacted is never emitted because set_status
+  --     rejects unknown slugs at the RPC layer.
+  -- Runtime test G4A-EV-NoOp / G4A-EV-NoRedact assert no
+  -- app_events.metadata row contains either key.
+end;
+$$;
+
+commit;
+
 commit;
