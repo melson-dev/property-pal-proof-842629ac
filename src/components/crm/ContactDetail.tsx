@@ -136,7 +136,7 @@ export function ContactDetail({ contactId }: { contactId: string }) {
                     params={{ customerId: r.id }}
                     className="text-primary hover:underline"
                   >
-                    {r.id.slice(0, 8)}
+                    {t('customer.open')}
                   </Link>
                   <div className="flex gap-2">
                     <Badge variant="secondary">{r.status}</Badge>

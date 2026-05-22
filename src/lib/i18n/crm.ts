@@ -63,6 +63,7 @@ export const CRM_STRINGS = {
   'customer.assign': 'Assign',
   'customer.trash.confirm': 'Move this customer to trash?',
   'customer.restore.confirm': 'Restore this customer?',
+  'customer.open': 'Open',
 
   // errors (mapped from stable API codes)
   'error.ROW_NOT_FOUND': 'Record not found or no longer available.',
