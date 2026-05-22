@@ -43,3 +43,17 @@ Reply with:
    question for my approval.
 
 Then stop and wait for me.
+
+---
+
+## HARD RULE — Do NOT Enable Lovable Cloud
+
+This proof project is intentionally **NOT** on Lovable Cloud.
+
+- Do **NOT** click or suggest "Enable Lovable Cloud".
+- Do **NOT** generate Cloud-managed Supabase client/env files.
+- The Supabase connection is via **Plus (+) → Connectors → Supabase**, pointing at the user's own Supabase project.
+- The Supabase integration regenerates `src/integrations/supabase/client.ts`, `client.server.ts`, `auth-middleware.ts`, `auth-attacher.ts`, `types.ts`, and `.env` against the user-owned Supabase project.
+- All SQL migrations are applied via `psql` directly against the user's Supabase project, in the order defined in `DATABASE_MIGRATION_ORDER.md`. Do NOT use the Lovable Cloud migration tool.
+- Lovable's role: development, codegen, preview only.
+- Supabase's role: DB, Auth, Storage — owned by the user.
