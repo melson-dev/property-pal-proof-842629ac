@@ -17,6 +17,8 @@
 -- ============================================================================
 -- create
 -- ============================================================================
+begin;
+
 create or replace function public.server_gate4a_request_create(
   _actor_user_id   uuid,
   _customer_id     uuid,
@@ -292,3 +294,5 @@ end;
 $$;
 revoke all on function public.server_gate4a_request_default_list(uuid, uuid, int, int) from public, anon, authenticated;
 grant execute on function public.server_gate4a_request_default_list(uuid, uuid, int, int) to service_role;
+
+commit;

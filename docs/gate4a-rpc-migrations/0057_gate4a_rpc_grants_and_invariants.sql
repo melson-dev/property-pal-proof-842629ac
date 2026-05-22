@@ -12,6 +12,8 @@
 
 -- ===== Idempotent re-REVOKE / re-GRANT =====================================
 -- Belt-and-braces. Safe to run repeatedly.
+begin;
+
 do $$
 declare r record;
 begin
@@ -248,3 +250,5 @@ begin
   end loop;
 end;
 $$;
+
+commit;
