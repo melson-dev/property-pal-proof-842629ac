@@ -26,8 +26,8 @@ Memory, no Activities.
 | `0053_gate4a_rpc_core_create_update.sql` | `private._internal_gate4a_request_create`, `..._request_update`. |
 | `0054_gate4a_rpc_core_status_visibility_trash_restore.sql` | `..._request_set_status`, `..._request_set_visibility`, `..._request_trash`, `..._request_restore`. |
 | `0055_gate4a_rpc_core_set_prefs.sql` | `..._request_set_areas`, `..._request_set_features`, `..._request_set_vocab_purposes`, `..._request_set_vocab_property_types`, `..._request_set_vocab_room_counts`, `..._request_set_vocab_floor_prefs`, `..._request_set_vocab_building_age_prefs`. |
-| `0056_gate4a_rpc_public_wrappers.sql` | `public.server_gate4a_*` wrappers + `public.server_gate4a_request_default_list`. |
-| `0057_gate4a_rpc_grants_and_invariants.sql` | REVOKE/GRANT for every public RPC + apply-time `DO` invariant block. |
+| `0056_gate4a_rpc_public_wrappers.sql` | `public.server_gate4a_*` wrappers + `public.server_gate4a_request_default_list`. **Each wrapper is immediately REVOKEd from `public, anon, authenticated` and GRANTed EXECUTE to `service_role` in the same file, directly after CREATE.** |
+| `0057_gate4a_rpc_grants_and_invariants.sql` | Idempotent re-REVOKE/re-GRANT + apply-time `DO` invariant block. If 0057 fails to apply, wrappers remain locked down because 0056 already revoked them. |
 | `0058_gate4a_rpc_tests.md` | Static + runtime test matrix. |
 | `0059_gate4a_server_function_contracts.md` | TS server function contracts that will consume these RPCs (no code). |
 
