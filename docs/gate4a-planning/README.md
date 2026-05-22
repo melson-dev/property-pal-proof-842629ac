@@ -106,15 +106,40 @@ Rationale: FK integrity, deprecation handling on vocabulary, per-row constraints
 | `customer_request_features_excluded` | `(request_id, feature_tag_id)` PK | unwanted feature tags |
 
 Per-table invariants (to be enforced at SQL-plan stage):
-- `preferred ∩ excluded = ∅` for both areas and features (trigger or `EXCLUDE` via composite key check in service RPC).
-- Soft-deleted/`deprecated_at`-flagged vocabulary/area/feature rows MUST NOT be insertable as new preferences (enforced in RPC, not in CHECK).
-- Join tables inherit RLS from parent: SELECT allowed only when the corresponding `customer_requests` row is visible to the caller (see §6).
+- `preferred ∩ excluded = ∅` for both areas and features. Enforcement is **defense-in-depth**:
+  - RPC MUST reject any payload that yields overlap (primary gate).
+  - DB-level backstop MUST exist as well — a trigger or, where practical, a partial unique / `EXCLUDE` constraint that fails the transaction if `preferred ∩ excluded ≠ ∅` for a given `request_id`. RPC-only enforcement is not acceptable long-term because future RPCs / admin paths could bypass it.
+- Soft-deleted/`deprecated_at`-flagged vocabulary/area/feature rows MUST NOT be insertable as new preferences (enforced in RPC; deprecated-status backstop covered in §4.4).
+- Join tables enforce parent-row visibility via RLS — see §6.2 for the explicit predicate choice and constraints.
 
 ### 4.3 Explicitly NOT in 4A
 
 - `notes`, `description`, `summary`, `ai_summary`, `journal`, `internal_note`, `customer_memory`, free-text comments. → Gate 4C / Gate 5.
+- `urgency` (any form). → future activity/follow-up/customer-memory gate.
+- `follow_up_cadence_days`, follow-up scheduling, agenda. → Gate 5.
 - Match results cache. → Gate 4B+.
 - Attachments. → later.
+
+### 4.4 New vocabulary category: `customer_request_status` (Gate 4A pre-migration)
+
+`status` on `customer_requests` is a lookup, not an enum, because the business will iterate on it. Gate 4-0 did **not** ship a `customer_request_status` category, and the Gate 4-0 `vocabulary_terms_category_chk` does **not** include it. Therefore Gate 4A SQL MUST, **before** the `customer_requests` table references it:
+
+1. **Deliberately alter `public.vocabulary_terms_category_chk`** to add `'customer_request_status'` to the allowed category set. This is an intentional Gate 4A pre-migration, not an accidental reference to a nonexistent category. The migration file must be ordered to run before `customer_requests` creation.
+2. **Seed the initial status slugs** in the Gate 4A seed/admin step (separate seed PR, not in the schema migration):
+   - `open` — active search
+   - `paused` — temporarily on hold
+   - `fulfilled` — customer found a match (final)
+   - `cancelled` — customer abandoned the search (final)
+
+   These are the proposed minimal slugs. Better minimal alternatives may be substituted at seed-PR review; the schema does not depend on the specific slugs, only on the category existing.
+3. **Deprecation rule:** rows where `vocabulary_terms.deprecated_at IS NOT NULL` for category `customer_request_status` MUST NOT be assignable as a **new** status via the RPC. Existing rows that already carry a now-deprecated status remain valid until the owner changes them. Enforced in `server_gate4a_customer_request_set_status`.
+4. The `customer_requests.status` FK/CHECK must require the referenced term to belong to `category='customer_request_status'` (e.g. via composite FK `(slug, category)` or a validation trigger — decided at SQL-plan stage).
+
+### 4.5 Required relationships (confirmed)
+
+- `customer_id` is **NOT NULL** in 4A. Every Talep is linked to an existing customer. Unlinked / anonymous inbound requests are deferred to a future inbound-lead gate and are not modeled here.
+- **Multiple active Talep per customer are allowed.** No uniqueness constraint on `(customer_id, op_type)` or `(customer_id, status)` in 4A. One customer may have, for example, both a `sale` search and a `rent` search, or two simultaneous open `sale` searches with different budgets.
+
 
 ---
 
