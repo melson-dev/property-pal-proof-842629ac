@@ -10,12 +10,13 @@
 --   * All private helpers REVOKE EXECUTE from public/anon/authenticated.
 --
 -- ATOMIC APPLY (review-only note): when this pack is promoted to a real
--- migration, 0052..0057 must be applied as ONE atomic transaction. Either
---   (a) consolidate 0052..0057 into a single migration file with one
---       outer BEGIN/COMMIT (preferred — mirrors prior gates), OR
---   (b) keep separate files and rely on the per-file BEGIN/COMMIT below
---       PLUS a wrapper script that aborts on first error.
--- Partial install of the public wrapper surface is NOT acceptable.
+-- migration, 0052..0057 (+ 0060) MUST be consolidated into ONE migration
+-- file with EXACTLY ONE outer `BEGIN;` and ONE outer `COMMIT;`. This
+-- fragment intentionally has NO inner BEGIN/COMMIT. Partial install of
+-- the public wrapper surface is NOT acceptable. `psql --single-transaction`
+-- across multiple files with inner commits is NOT acceptable for this pack.
+
+-- (no inner BEGIN; consolidated migration owns the single outer txn)
 
 begin;
 
