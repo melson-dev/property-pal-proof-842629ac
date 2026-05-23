@@ -66,7 +66,12 @@ grant select on public.customers to authenticated;
 -- For environments that already replayed Gate 3 before this block existed,
 -- the corrective migration is
 -- 0029_gate3_revoke_client_table_write_privileges.sql.
-REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
+-- MAINTAIN (PostgreSQL 17+) is included so client roles cannot run
+-- VACUUM / ANALYZE / CLUSTER / REFRESH MATERIALIZED VIEW / REINDEX /
+-- LOCK TABLE on app tables (tenant-wide DoS surface). For environments
+-- already replayed before MAINTAIN was added here, the forward-only
+-- corrective is 0030_gate3_revoke_client_table_maintain_privileges.sql.
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN
   ON TABLE public.contacts, public.customers
   FROM anon, authenticated, PUBLIC;
 

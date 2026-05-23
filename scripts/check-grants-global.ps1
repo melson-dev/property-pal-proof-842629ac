@@ -5,11 +5,12 @@
 # pseudo-role (which information_schema.role_table_grants does NOT report
 # as a row with grantee='PUBLIC' in all PG versions). Anything held by
 # anon, authenticated, or PUBLIC beyond SELECT on a public.* table is a
-# finding.
+# finding. This explicitly covers MAINTAIN (PostgreSQL 17+) since the
+# filter is "privilege_type <> SELECT" rather than an allowlist of names.
 #
-# Intended use: run AFTER applying 0029 to confirm contacts/customers are
-# clean AND to sweep the rest of the public schema (Gate 1 / Gate 2) for
-# any similar default-privileges drift.
+# Intended use: run AFTER applying 0029 and 0030 to confirm contacts/
+# customers are clean AND to sweep the rest of the public schema
+# (Gate 1 / Gate 2) for any similar default-privileges drift.
 #
 # Never prints $env:DB_URL.
 
