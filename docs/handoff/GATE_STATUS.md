@@ -22,7 +22,11 @@ Snapshot as of handoff. Update this file when status changes.
 ## Paused Gate 4A RPC artifact
 
 - Path: `/mnt/documents/gate4a_rpc_consolidated.sql`
-- SHA-256: `92b9841015fd940019370b38eb5259fcbfdb278eb472bb1d9dcfeded469185f7`
+- SHA-256: `439cd698ee4479c9a2acf9d19e8c9fc60997c8c4c4a25d52fe354d8483875f81`
+  (re-baselined after provenance review; prior unreproducible handoff SHA
+  `92b9841015fd940019370b38eb5259fcbfdb278eb472bb1d9dcfeded469185f7` is
+  superseded. Surface composition: **13 private mutation cores + 14 public
+  wrappers, with `default_list` as a public read RPC.**)
 - Must be applied as **one script, one outer transaction, no chunking.**
 - Source files consolidated (apply order preserved):
   `0052_gate4a_rpc_helpers.sql`, `0053_gate4a_rpc_core_create_update.sql`,

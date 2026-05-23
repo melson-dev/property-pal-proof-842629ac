@@ -24,7 +24,11 @@ context.
 ## 3. Gate 4A RPC artifact is ready but not applied
 
 - Path: `/mnt/documents/gate4a_rpc_consolidated.sql`
-- SHA-256: `92b9841015fd940019370b38eb5259fcbfdb278eb472bb1d9dcfeded469185f7`
+- SHA-256: `439cd698ee4479c9a2acf9d19e8c9fc60997c8c4c4a25d52fe354d8483875f81`
+  (re-baselined after provenance review; prior unreproducible handoff SHA
+  `92b9841015fd940019370b38eb5259fcbfdb278eb472bb1d9dcfeded469185f7` is
+  superseded. Surface composition: **13 private mutation cores + 14 public
+  wrappers, with `default_list` as a public read RPC.**)
 - Prepared, reviewed, **not applied** to any database.
 
 ## 4. No chunking allowed for the Gate 4A RPC migration
