@@ -1,19 +1,26 @@
 # Roadmap
 
-## Immediate (do now)
+## Done
 
-1. ✅ Handoff pack — `docs/handoff/**` (this step).
-2. ⏭ GitHub sync — connect current project to a fresh GitHub repo.
-3. ⏭ Create own Supabase project (free tier, eu-west-1).
-4. ⏭ Create new Lovable proof project, connect to own Supabase via
+1. ✅ Handoff pack — `docs/handoff/**`.
+2. ✅ GitHub sync.
+3. ✅ Own Supabase project (eu-west-1).
+4. ✅ New Lovable proof project connected to own Supabase via the
    Supabase integration (NOT Lovable Cloud).
-5. ⏭ Replay all migrations per `DATABASE_MIGRATION_ORDER.md`.
-6. ⏭ Apply Gate 4A RPC consolidated artifact via `psql -f` (one script,
-   one transaction).
-7. ⏭ Run test plan per `TEST_EXPECTATIONS.md`.
-8. ⏭ Cutover decision: continue on the new project or refine.
+5. ✅ Replay all migrations per `DATABASE_MIGRATION_ORDER.md`.
+6. ✅ Gate 4A RPC consolidated artifact applied via `psql -f`
+   (one script, one outer transaction) and verified green by
+   `scripts/check-gate4a-rpc.ps1` + `scripts/check-grants-global.ps1`.
 
-## After migration is green
+## Immediate (do next)
+
+7. ⏭ Gate 4A server functions + UI smoke + first
+   `customer_request.*` app_events (see "Next" below).
+8. ⏭ Run remaining items in `TEST_EXPECTATIONS.md` end-to-end.
+9. ⏭ Cutover decision: continue on the new project or refine.
+
+## Next
+
 
 9. **Gate 4A server functions** — TypeScript wrappers calling
    `server_gate4a_request_*` RPCs.
