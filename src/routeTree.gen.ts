@@ -13,6 +13,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated.index'
 import { Route as AuthenticatedCustomersIndexRouteImport } from './routes/_authenticated.customers.index'
+import { Route as AuthenticatedCustomerRequestsIndexRouteImport } from './routes/_authenticated.customer-requests.index'
 import { Route as AuthenticatedContactsIndexRouteImport } from './routes/_authenticated.contacts.index'
 import { Route as AuthenticatedCustomersCustomerIdRouteImport } from './routes/_authenticated.customers.$customerId'
 import { Route as AuthenticatedContactsContactIdRouteImport } from './routes/_authenticated.contacts.$contactId'
@@ -36,6 +37,12 @@ const AuthenticatedCustomersIndexRoute =
   AuthenticatedCustomersIndexRouteImport.update({
     id: '/customers/',
     path: '/customers/',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
+const AuthenticatedCustomerRequestsIndexRoute =
+  AuthenticatedCustomerRequestsIndexRouteImport.update({
+    id: '/customer-requests/',
+    path: '/customer-requests/',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
 const AuthenticatedContactsIndexRoute =
@@ -69,6 +76,7 @@ export interface FileRoutesByFullPath {
   '/contacts/$contactId': typeof AuthenticatedContactsContactIdRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
   '/contacts/': typeof AuthenticatedContactsIndexRoute
+  '/customer-requests/': typeof AuthenticatedCustomerRequestsIndexRoute
   '/customers/': typeof AuthenticatedCustomersIndexRoute
   '/api/public/cron/cleanup-temp-uploads': typeof ApiPublicCronCleanupTempUploadsRoute
 }
@@ -78,6 +86,7 @@ export interface FileRoutesByTo {
   '/contacts/$contactId': typeof AuthenticatedContactsContactIdRoute
   '/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
   '/contacts': typeof AuthenticatedContactsIndexRoute
+  '/customer-requests': typeof AuthenticatedCustomerRequestsIndexRoute
   '/customers': typeof AuthenticatedCustomersIndexRoute
   '/api/public/cron/cleanup-temp-uploads': typeof ApiPublicCronCleanupTempUploadsRoute
 }
@@ -89,6 +98,7 @@ export interface FileRoutesById {
   '/_authenticated/contacts/$contactId': typeof AuthenticatedContactsContactIdRoute
   '/_authenticated/customers/$customerId': typeof AuthenticatedCustomersCustomerIdRoute
   '/_authenticated/contacts/': typeof AuthenticatedContactsIndexRoute
+  '/_authenticated/customer-requests/': typeof AuthenticatedCustomerRequestsIndexRoute
   '/_authenticated/customers/': typeof AuthenticatedCustomersIndexRoute
   '/api/public/cron/cleanup-temp-uploads': typeof ApiPublicCronCleanupTempUploadsRoute
 }
@@ -100,6 +110,7 @@ export interface FileRouteTypes {
     | '/contacts/$contactId'
     | '/customers/$customerId'
     | '/contacts/'
+    | '/customer-requests/'
     | '/customers/'
     | '/api/public/cron/cleanup-temp-uploads'
   fileRoutesByTo: FileRoutesByTo
@@ -109,6 +120,7 @@ export interface FileRouteTypes {
     | '/contacts/$contactId'
     | '/customers/$customerId'
     | '/contacts'
+    | '/customer-requests'
     | '/customers'
     | '/api/public/cron/cleanup-temp-uploads'
   id:
@@ -119,6 +131,7 @@ export interface FileRouteTypes {
     | '/_authenticated/contacts/$contactId'
     | '/_authenticated/customers/$customerId'
     | '/_authenticated/contacts/'
+    | '/_authenticated/customer-requests/'
     | '/_authenticated/customers/'
     | '/api/public/cron/cleanup-temp-uploads'
   fileRoutesById: FileRoutesById
@@ -159,6 +172,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedCustomersIndexRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
+    '/_authenticated/customer-requests/': {
+      id: '/_authenticated/customer-requests/'
+      path: '/customer-requests'
+      fullPath: '/customer-requests/'
+      preLoaderRoute: typeof AuthenticatedCustomerRequestsIndexRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
     '/_authenticated/contacts/': {
       id: '/_authenticated/contacts/'
       path: '/contacts'
@@ -195,6 +215,7 @@ interface AuthenticatedRouteChildren {
   AuthenticatedContactsContactIdRoute: typeof AuthenticatedContactsContactIdRoute
   AuthenticatedCustomersCustomerIdRoute: typeof AuthenticatedCustomersCustomerIdRoute
   AuthenticatedContactsIndexRoute: typeof AuthenticatedContactsIndexRoute
+  AuthenticatedCustomerRequestsIndexRoute: typeof AuthenticatedCustomerRequestsIndexRoute
   AuthenticatedCustomersIndexRoute: typeof AuthenticatedCustomersIndexRoute
 }
 
@@ -203,6 +224,8 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedContactsContactIdRoute: AuthenticatedContactsContactIdRoute,
   AuthenticatedCustomersCustomerIdRoute: AuthenticatedCustomersCustomerIdRoute,
   AuthenticatedContactsIndexRoute: AuthenticatedContactsIndexRoute,
+  AuthenticatedCustomerRequestsIndexRoute:
+    AuthenticatedCustomerRequestsIndexRoute,
   AuthenticatedCustomersIndexRoute: AuthenticatedCustomersIndexRoute,
 }
 
@@ -218,3 +241,13 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { startInstance } from './start.ts'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
+  }
+}
