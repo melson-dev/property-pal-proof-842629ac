@@ -1,12 +1,15 @@
 #requires -Version 5.1
 # Gate 4A RPC consolidated apply.
-# - Rebuilds /mnt/documents/gate4a_rpc_consolidated.sql from the 7 source
-#   fragments via strict literal concatenation (BEGIN;\n + fragments + COMMIT;\n).
+# - Rebuilds .generated/gate4a_rpc_consolidated.sql (repo-local) from the 7
+#   source fragments via strict literal concatenation (BEGIN;\n + fragments
+#   + COMMIT;\n) in BINARY mode, normalizing on-disk CRLF→LF so the artifact
+#   matches the canonical LF-only SHA on any platform.
 # - Refuses to apply unless SHA-256 matches the canonical re-baselined value.
 # - Verifies transaction boundaries.
 # - Applies via psql -f (artifact owns its own outer transaction; do NOT pass
 #   --single-transaction).
 # - Never prints $env:DB_URL.
+
 
 $ErrorActionPreference = 'Stop'
 
@@ -35,10 +38,24 @@ foreach ($f in $Fragments) {
   }
 }
 
-$OutDir  = '/mnt/documents'
+$OutDir  = Join-Path $RepoRoot '.generated'
 $OutPath = Join-Path $OutDir 'gate4a_rpc_consolidated.sql'
 if (-not (Test-Path -LiteralPath $OutDir)) {
   New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+}
+
+# Binary-safe LF normalization: canonical SHA was computed against LF-only
+# fragments. Strip every 0x0D byte from on-disk fragment bytes so the
+# artifact is byte-for-byte identical regardless of git autocrlf policy.
+function Strip-CR([byte[]]$src) {
+  $dst = New-Object byte[] $src.Length
+  $j = 0
+  for ($i = 0; $i -lt $src.Length; $i++) {
+    if ($src[$i] -ne 0x0D) { $dst[$j] = $src[$i]; $j++ }
+  }
+  $out = New-Object byte[] $j
+  [Array]::Copy($dst, 0, $out, 0, $j)
+  return ,$out
 }
 
 # Strict literal concatenation in binary mode, LF wrappers.
@@ -51,7 +68,7 @@ try {
   $fs.Write($Begin, 0, $Begin.Length)
   $fs.Write($LF,    0, $LF.Length)
   foreach ($f in $Fragments) {
-    $bytes = [System.IO.File]::ReadAllBytes($f)
+    $bytes = Strip-CR ([System.IO.File]::ReadAllBytes($f))
     $fs.Write($bytes, 0, $bytes.Length)
   }
   $fs.Write($Commit, 0, $Commit.Length)
@@ -61,6 +78,7 @@ try {
 }
 
 $ActualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $OutPath).Hash.ToLower()
+
 Write-Host "Artifact: $OutPath"
 Write-Host "Size:     $((Get-Item $OutPath).Length) bytes"
 Write-Host "SHA-256:  $ActualSha"
