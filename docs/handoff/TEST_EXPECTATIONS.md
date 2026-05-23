@@ -70,7 +70,7 @@ Run via `psql` or `supabase--read_query`:
   clean.
 - `0058_gate4a_rpc_tests.md` test matrix executed manually or via
   scripted equivalents — every row passes.
-- `server_gate4a_customer_request_*` callable from a server function
+- `server_gate4a_request_*` callable from a server function
   with explicit `_actor_user_id`; owner-private rules hold.
 
 ## RLS denial matrix (representative)
