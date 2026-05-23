@@ -23,18 +23,14 @@ function Run-Check {
   )
   Write-Host ''
   Write-Host "== $Label =="
-  $out = & psql "$env:DB_URL" -X -A -F ' | ' -v ON_ERROR_STOP=1 -c $Sql
+  $out = & psql "$env:DB_URL" -X -q -A -t -F ' | ' -v ON_ERROR_STOP=1 -c $Sql
   if ($LASTEXITCODE -ne 0) {
     Write-Error "psql failed on check: $Label"
     exit $LASTEXITCODE
   }
-  $lines = @($out | Where-Object { $_ -and $_ -notmatch '^\(\d+ rows?\)$' })
-  # Drop the header row (psql -A still emits a header line first).
-  if ($lines.Count -ge 1) {
-    $dataLines = @($lines[1..($lines.Count - 1)])
-  } else {
-    $dataLines = @()
-  }
+  # -A -t emits tuples only (no headers or localized row-count footer), so
+  # counting non-empty output lines is a stable data-row count.
+  $dataLines = @($out | Where-Object { $_ -and $_.Trim().Length -gt 0 })
   $rowCount = $dataLines.Count
   foreach ($l in $dataLines) { Write-Host "  $l" }
   if ($null -ne $ExpectedExactRows) {
