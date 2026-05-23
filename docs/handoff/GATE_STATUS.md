@@ -11,7 +11,7 @@ Snapshot as of handoff. Update this file when status changes.
 | **Gate 4A schema** | `customer_requests` table, join tables (areas preferred/excluded, features required/excluded), RLS, grants | ✅ Applied |
 | **Gate 4A seed** | `customer_request_status` vocabulary seed | ✅ Applied |
 | **Gate 4A app_events CHECK** | Extended `app_events.event_type` allow-list to include `customer_request.*` events | ✅ Applied |
-| **Gate 4A RPC** | `private._internal_gate4a_customer_request_*` + `public.server_gate4a_customer_request_*` wrappers + grants/invariants + area weight CHECK | ⏸ **PAUSED** — consolidated artifact prepared and verified, **not applied**. See `KNOWN_BLOCKERS.md`. |
+| **Gate 4A RPC** | `private._internal_gate4a_request_*` + `public.server_gate4a_request_*` wrappers + grants/invariants + area weight CHECK | ⏸ **PAUSED** — consolidated artifact prepared and verified, **not applied**. See `KNOWN_BLOCKERS.md`. |
 | **Gate 4B** | Properties (listings) | ⛔ Not started |
 | **Customer Memory** | Per-customer durable notes / facts | ⛔ Not started |
 | **Activities** | Calls, viewings, follow-ups, tasks | ⛔ Not started |
