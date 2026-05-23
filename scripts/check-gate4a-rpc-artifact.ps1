@@ -124,7 +124,7 @@ Write-Host "public.current_user_ occurrences in wrapper/core bodies (0052..0056)
 # invariant-guard text that legitimately mentions these symbols).
 $authUidFull  = ([regex]::Matches($content, '(?i)auth\.uid\s*\(')).Count
 $currUserFull = ([regex]::Matches($content, '(?i)public\.current_user_')).Count
-Write-Host "  (info) full-artifact mentions — auth.uid(): $authUidFull, public.current_user_: $currUserFull (0057 invariants expected to mention these as forbidden patterns)"
+Write-Host "  (info) full-artifact mentions - auth.uid(): $authUidFull, public.current_user_: $currUserFull (0057 invariants expected to mention these as forbidden patterns)"
 
 if ($authUid -ne 0) { Write-Error "auth.uid() must not appear in 0052..0056 wrapper/core bodies."; exit 4 }
 if ($currUser -ne 0) { Write-Error "public.current_user_ must not appear in 0052..0056 wrapper/core bodies."; exit 4 }
