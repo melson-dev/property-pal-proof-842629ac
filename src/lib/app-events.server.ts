@@ -21,7 +21,21 @@ export type EventType =
   | 'customer.status_changed'
   | 'customer.assigned'
   | 'customer.trashed'
-  | 'customer.restored';
+  | 'customer.restored'
+  // Gate 4A — Customer Requests / Talep. Metadata allow-lists are PII-safe
+  // by design. The customer-requests.server.ts sanitizer narrows values to
+  // approved enum members and drops sentinels (no_op, slug_redacted) before
+  // calling recordEventBestEffort.
+  | 'customer_request.created'
+  | 'customer_request.updated'
+  | 'customer_request.visibility_changed'
+  | 'customer_request.status_changed'
+  | 'customer_request.trashed'
+  | 'customer_request.restored'
+  | 'customer_request.areas_set'
+  | 'customer_request.features_set'
+  | 'customer_request.vocab_set';
+
 
 const METADATA_ALLOWLIST: Record<EventType, ReadonlyArray<string>> = {
   'storage.upload_init': ['bucket_id', 'object_key', 'expected_mime', 'expected_size_bytes'],
@@ -42,7 +56,20 @@ const METADATA_ALLOWLIST: Record<EventType, ReadonlyArray<string>> = {
   'customer.assigned': ['assigned_to_present'],
   'customer.trashed': ['reason'],
   'customer.restored': [],
+  // Gate 4A — canonical metadata allow-list (mirrors 0059 § Metadata allow-list).
+  // The customer-requests.server.ts sanitizer also drops sentinel keys
+  // (no_op, slug_redacted) and validates value shapes before this filter runs.
+  'customer_request.created': [],
+  'customer_request.updated': ['changed_fields'],
+  'customer_request.visibility_changed': ['from', 'to'],
+  'customer_request.status_changed': ['from_slug', 'to_slug'],
+  'customer_request.trashed': ['reason'],
+  'customer_request.restored': [],
+  'customer_request.areas_set': ['preferred_count', 'excluded_count'],
+  'customer_request.features_set': ['required_count', 'excluded_count'],
+  'customer_request.vocab_set': ['category', 'count'],
 };
+
 
 export type RecordEventArgs = {
   event_type: EventType;
