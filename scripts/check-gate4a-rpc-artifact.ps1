@@ -107,6 +107,12 @@ foreach ($bf in $BodyFragments) {
   $bodyText += [System.Text.Encoding]::UTF8.GetString($bb)
 }
 
+# Strip SQL line comments (`-- ...` to end-of-line) so doc comments that
+# legitimately MENTION the forbidden symbols (e.g. "does NOT reference
+# auth.uid()") do not register as actual function-body references.
+$bodyCode = [regex]::Replace($bodyText, '--[^\n]*', '')
+
+
 $authUid  = ([regex]::Matches($bodyText, '(?i)auth\.uid\s*\(')).Count
 $currUser = ([regex]::Matches($bodyText, '(?i)public\.current_user_')).Count
 
