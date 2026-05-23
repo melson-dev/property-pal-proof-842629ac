@@ -113,8 +113,9 @@ foreach ($bf in $BodyFragments) {
 $bodyCode = [regex]::Replace($bodyText, '--[^\n]*', '')
 
 
-$authUid  = ([regex]::Matches($bodyText, '(?i)auth\.uid\s*\(')).Count
-$currUser = ([regex]::Matches($bodyText, '(?i)public\.current_user_')).Count
+$authUid  = ([regex]::Matches($bodyCode, '(?i)auth\.uid\s*\(')).Count
+$currUser = ([regex]::Matches($bodyCode, '(?i)public\.current_user_')).Count
+
 
 Write-Host "auth.uid() occurrences in wrapper/core bodies (0052..0056): $authUid"
 Write-Host "public.current_user_ occurrences in wrapper/core bodies (0052..0056): $currUser"
