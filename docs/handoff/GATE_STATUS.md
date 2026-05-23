@@ -11,7 +11,7 @@ Snapshot as of handoff. Update this file when status changes.
 | **Gate 4A schema** | `customer_requests` table, join tables (areas preferred/excluded, features required/excluded), RLS, grants | ✅ Applied |
 | **Gate 4A seed** | `customer_request_status` vocabulary seed | ✅ Applied |
 | **Gate 4A app_events CHECK** | Extended `app_events.event_type` allow-list to include `customer_request.*` events | ✅ Applied |
-| **Gate 4A RPC** | `private._internal_gate4a_customer_request_*` + `public.server_gate4a_customer_request_*` wrappers + grants/invariants + area weight CHECK | ⏸ **PAUSED** — consolidated artifact prepared and verified, **not applied**. See `KNOWN_BLOCKERS.md`. |
+| **Gate 4A RPC** | `private._internal_gate4a_request_*` + `public.server_gate4a_request_*` wrappers + grants/invariants + area weight CHECK | ⏸ **PAUSED** — consolidated artifact prepared and verified, **not applied**. See `KNOWN_BLOCKERS.md`. |
 | **Gate 4B** | Properties (listings) | ⛔ Not started |
 | **Customer Memory** | Per-customer durable notes / facts | ⛔ Not started |
 | **Activities** | Calls, viewings, follow-ups, tasks | ⛔ Not started |
@@ -33,14 +33,17 @@ Snapshot as of handoff. Update this file when status changes.
   `0054_gate4a_rpc_core_status_visibility_trash_restore.sql`,
   `0055_gate4a_rpc_core_set_prefs.sql`,
   `0056_gate4a_rpc_public_wrappers.sql`,
-  `0057_gate4a_rpc_grants_and_invariants.sql`.
-- Separately apply `0060_gate4a_area_weight_check.sql` after.
+  `0057_gate4a_rpc_grants_and_invariants.sql`,
+  `0060_gate4a_area_weight_check.sql`.
+- `0060_gate4a_area_weight_check.sql` is **inside** the consolidated
+  artifact; do NOT apply it as a separate step.
 
 ## Forbidden until Gate 4A RPC is applied AND verified green
 
 - Emitting any `customer_request.*` app_event from server functions.
 - Implementing TypeScript server functions that call
-  `server_gate4a_customer_request_*` RPCs.
+  `server_gate4a_request_*` RPCs.
+
 - Building UI for customer requests.
 - Starting Gate 4B properties work.
 - Starting Customer Memory or Activities.

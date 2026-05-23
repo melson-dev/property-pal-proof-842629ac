@@ -16,7 +16,7 @@
 ## After migration is green
 
 9. **Gate 4A server functions** — TypeScript wrappers calling
-   `server_gate4a_customer_request_*` RPCs.
+   `server_gate4a_request_*` RPCs.
 10. **Gate 4A UI** — customer request create / list / detail / edit /
     trash / restore.
 11. **Emit `customer_request.*` app_events** from the server functions.

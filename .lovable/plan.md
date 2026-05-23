@@ -189,13 +189,21 @@ docs/gate4a-migrations/0042_gate4a_customer_request_joins.sql
 docs/gate4a-migrations/0043_gate4a_rls_grants.sql
 docs/gate4a-seed-migrations/0048_gate4a_customer_request_status_seed.sql
 docs/gate4a-app-events-migrations/0050_gate4a_app_events_check.sql
-/mnt/documents/gate4a_rpc_consolidated.sql        ← single-shot, single outer transaction
-docs/gate4a-rpc-migrations/0060_gate4a_area_weight_check.sql
+/mnt/documents/gate4a_rpc_consolidated.sql        ← single-shot, single outer transaction (contains 0052–0057 + 0060)
 ```
 
-(Seed manifests `0034`, `0044`, `0045`, `0046`, `0047`, `0049`, `0051`, `0058`, `0059` are markdown specs, not SQL — skip in replay.)
+> **Canonical replay order lives in `docs/handoff/DATABASE_MIGRATION_ORDER.md`.**
+> The list above is a historical snapshot; if it disagrees with the
+> handoff doc, the handoff doc wins. In particular: the Gate 3 / 4-0 /
+> 4A baseline corrective-grant migrations (`0029`, `0030`, `0037`,
+> `0051`) and the fact that `0060_gate4a_area_weight_check.sql` is now
+> **embedded inside** the consolidated Gate 4A RPC artifact (not a
+> separate post-artifact apply step) are reflected canonically there.
+
+(Seed manifests `0034`, `0044`, `0045`, `0046`, `0047`, `0049`, `0058`, `0059` are markdown specs, not SQL — skip in replay.)
 
 **Gate 4A RPC consolidated artifact:** YES, `psql -f /mnt/documents/gate4a_rpc_consolidated.sql "$YOUR_NEW_DB_URL"` is the intended path. It runs as DB owner / migration role under your control, single outer transaction intact, no chunking. This is exactly what was blocked on Cloud.
+
 
 **Bootstrap admin:** After all SQL, manually run a filled-in copy of `supabase/seeds/template/0001_bootstrap_platform_admin.sql.template` with the auth user UUID of the first signed-up admin in your new project.
 

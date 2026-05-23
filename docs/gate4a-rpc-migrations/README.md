@@ -140,7 +140,9 @@ None. All 16 resolved in `docs/gate4a-rpc-planning/open-questions.md`.
 ## Readiness
 
 Ready for Codex review of the SQL/RPC docs. After Codex approves, the
-next step is the actual migration PR (apply 0052–0057 + add the
-`customer_request_areas_preferred.weight CHECK (weight BETWEEN 0 AND 100)`
-schema invariant in the same file or a follow-up file). Server-function
-implementation is a separate PR.
+next step is the actual migration PR: apply **0052–0057 + 0060** as ONE
+consolidated migration with a single outer `BEGIN;` / `COMMIT;` (the
+area weight CHECK in `0060_gate4a_area_weight_check.sql` is bundled
+inside the same artifact — not a separate follow-up file). Server-
+function implementation is a separate PR.
+

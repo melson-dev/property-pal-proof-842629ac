@@ -46,7 +46,7 @@ one of them requires explicit, plan-first approval.
 - Workspace admins/owners and platform admins may see all rows in their
   scope; agents/viewers see only their assigned/created rows.
 - This is enforced both in RLS policies (defense in depth) and inside
-  the `_internal_gate4a_customer_request_*` RPC bodies (primary).
+  the `_internal_gate4a_request_*` RPC bodies (primary).
 
 ## Workspace tenant boundary
 

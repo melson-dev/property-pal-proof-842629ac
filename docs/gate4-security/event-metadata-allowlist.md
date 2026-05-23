@@ -1,5 +1,21 @@
 # Gate 4 — `app_events.metadata` Allow-list
 
+> **SUPERSEDED for Gate 4A.** This document predates the canonical Gate
+> 4A RPC pack. For Gate 4A `customer_request.*` event names and PII-safe
+> metadata allow-list, see
+> `docs/gate4a-rpc-migrations/0059_gate4a_server_function_contracts.md`
+> and the README/invariants under `docs/gate4a-rpc-migrations/`. The
+> canonical Gate 4A event types are:
+> `customer_request.created`, `customer_request.updated`,
+> `customer_request.visibility_changed`,
+> `customer_request.status_changed`, `customer_request.trashed`,
+> `customer_request.restored`, `customer_request.areas_set`,
+> `customer_request.features_set`, `customer_request.vocab_set`.
+> This file remains the canonical source for Gate 4B / 4-0 / future
+> sub-gates only.
+
+
+
 Status: **review only**. No SQL. No CHECK constraints applied yet. This
 doc is owned by Gate 4 Security and is the canonical source for what may
 or may not appear in `app_events.metadata` for any Gate-4 event type.

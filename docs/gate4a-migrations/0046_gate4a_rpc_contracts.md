@@ -1,5 +1,21 @@
 # Gate 4A — RPC Contracts (review only, NOT implemented)
 
+> **SUPERSEDED.** This document is an early-draft contract sketch and
+> uses the stale `public.server_gate4a_customer_request_*` /
+> `private._internal_gate4a_customer_request_*` naming. The canonical,
+> current Gate 4A RPC surface — names, signatures, grants, invariants,
+> and server-function contracts — lives under
+> `docs/gate4a-rpc-migrations/` (see especially
+> `0056_gate4a_rpc_public_wrappers.sql`,
+> `0057_gate4a_rpc_grants_and_invariants.sql`, and
+> `0059_gate4a_server_function_contracts.md`). The canonical wrappers
+> are `public.server_gate4a_request_*` (14 wrappers) backed by
+> `private._internal_gate4a_request_*` (13 mutation cores +
+> `default_list` as a public read RPC). Use the rpc-migrations docs for
+> implementation; this file is kept only for historical context.
+
+
+
 Service-role-only RPCs. All RPCs are `SECURITY DEFINER`, `SET search_path = ''`,
 take an **explicit `_actor_user_id uuid`** as the first arg, and follow the
 **loaded-row authorization** pattern: for existing-row mutations, load the

@@ -35,23 +35,29 @@ docs/gate3-migrations/0025_gate3_triggers.sql
 docs/gate3-migrations/0026_gate3_rls.sql
 docs/gate3-migrations/0027_gate3_app_events_check.sql
 docs/gate3-migrations/0028_gate3_rpcs.sql
+docs/gate3-migrations/0029_gate3_revoke_client_table_write_privileges.sql
+docs/gate3-migrations/0030_gate3_revoke_client_table_maintain_privileges.sql
 
 docs/gate4-0-migrations/0030_gate4_0_enums.sql
 docs/gate4-0-migrations/0031_gate4_0_vocabulary_terms.sql
 docs/gate4-0-migrations/0032_gate4_0_areas.sql
 docs/gate4-0-migrations/0033_gate4_0_feature_tags.sql
 docs/gate4-0-migrations/0035_gate4_0_rls_grants.sql
+docs/gate4-0-migrations/0037_gate4_0_revoke_client_table_write_privileges.sql
 
 docs/gate4a-migrations/0040_gate4a_vocab_category_premigration.sql
 docs/gate4a-migrations/0041_gate4a_customer_requests.sql
 docs/gate4a-migrations/0042_gate4a_customer_request_joins.sql
 docs/gate4a-migrations/0043_gate4a_rls_grants.sql
+docs/gate4a-migrations/0051_gate4a_revoke_client_table_write_privileges.sql
 
 docs/gate4a-seed-migrations/0048_gate4a_customer_request_status_seed.sql
 
 docs/gate4a-app-events-migrations/0050_gate4a_app_events_check.sql
 
 # === Gate 4A RPC — apply as ONE script, ONE outer transaction, NO chunking ===
+# This consolidated artifact contains 0052–0057 AND 0060. Do NOT apply 0060
+# separately afterwards — it is already inside the artifact.
 /mnt/documents/gate4a_rpc_consolidated.sql
 #  SHA-256: 439cd698ee4479c9a2acf9d19e8c9fc60997c8c4c4a25d52fe354d8483875f81
 #    (re-baselined after provenance review; prior unreproducible handoff SHA
@@ -65,9 +71,9 @@ docs/gate4a-app-events-migrations/0050_gate4a_app_events_check.sql
 #    docs/gate4a-rpc-migrations/0055_gate4a_rpc_core_set_prefs.sql
 #    docs/gate4a-rpc-migrations/0056_gate4a_rpc_public_wrappers.sql
 #    docs/gate4a-rpc-migrations/0057_gate4a_rpc_grants_and_invariants.sql
-
-docs/gate4a-rpc-migrations/0060_gate4a_area_weight_check.sql
+#    docs/gate4a-rpc-migrations/0060_gate4a_area_weight_check.sql
 ```
+
 
 ## Bootstrap (after all SQL above)
 
