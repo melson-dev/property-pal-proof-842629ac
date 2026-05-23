@@ -82,17 +82,45 @@ if ($beginCount -ne 1 -or $commitCount -ne 1 -or $startTxn -ne 0 -or $savepoints
 $wrappers = ([regex]::Matches($content, '(?im)create\s+or\s+replace\s+function\s+public\.server_gate4a_')).Count
 $privCores = ([regex]::Matches($content, '(?im)create\s+or\s+replace\s+function\s+private\._internal_gate4a_')).Count
 $defOnly  = ([regex]::Matches($content, '(?im)security\s+definer')).Count
-$badSrch  = ([regex]::Matches($content, "(?im)security\s+definer\b(?:[^;]|\n)*?language\s+(plpgsql|sql)\b(?:(?!set\s+search_path\s*=\s*'')[\s\S])*?\$\$")).Count
-$authUid  = ([regex]::Matches($content, '(?i)auth\.uid\s*\(')).Count
-$currUser = ([regex]::Matches($content, '(?i)public\.current_user_')).Count
 
 Write-Host "public.server_gate4a_* CREATE OR REPLACE occurrences: $wrappers"
 Write-Host "private._internal_gate4a_* CREATE OR REPLACE occurrences: $privCores"
 Write-Host "SECURITY DEFINER occurrences: $defOnly"
-Write-Host "auth.uid() occurrences in body: $authUid"
-Write-Host "public.current_user_ occurrences in body: $currUser"
 
-if ($authUid -ne 0) { Write-Error "auth.uid() must not appear in RPC bodies."; exit 4 }
-if ($currUser -ne 0) { Write-Error "public.current_user_ must not appear in RPC bodies."; exit 4 }
+# Forbidden-symbol scan, scoped to the wrapper/core definition fragments
+# ONLY (0052..0056). 0057 is intentionally excluded: its DO-block invariants
+# literally mention `auth.uid(` and `public.current_user_` as forbidden
+# patterns, which would otherwise produce false positives. 0060 is a CHECK
+# constraint and contains neither symbol. Apply-time enforcement of the
+# same rule lives inside 0057 itself and runs against pg_proc.prosrc.
+$BodyFragments = @(
+  'docs/gate4a-rpc-migrations/0052_gate4a_rpc_helpers.sql',
+  'docs/gate4a-rpc-migrations/0053_gate4a_rpc_core_create_update.sql',
+  'docs/gate4a-rpc-migrations/0054_gate4a_rpc_core_status_visibility_trash_restore.sql',
+  'docs/gate4a-rpc-migrations/0055_gate4a_rpc_core_set_prefs.sql',
+  'docs/gate4a-rpc-migrations/0056_gate4a_rpc_public_wrappers.sql'
+) | ForEach-Object { Join-Path $RepoRoot $_ }
+
+$bodyText = ''
+foreach ($bf in $BodyFragments) {
+  $bb = Strip-CR ([System.IO.File]::ReadAllBytes($bf))
+  $bodyText += [System.Text.Encoding]::UTF8.GetString($bb)
+}
+
+$authUid  = ([regex]::Matches($bodyText, '(?i)auth\.uid\s*\(')).Count
+$currUser = ([regex]::Matches($bodyText, '(?i)public\.current_user_')).Count
+
+Write-Host "auth.uid() occurrences in wrapper/core bodies (0052..0056): $authUid"
+Write-Host "public.current_user_ occurrences in wrapper/core bodies (0052..0056): $currUser"
+
+# Informational only: counts inside the full artifact (includes 0057
+# invariant-guard text that legitimately mentions these symbols).
+$authUidFull  = ([regex]::Matches($content, '(?i)auth\.uid\s*\(')).Count
+$currUserFull = ([regex]::Matches($content, '(?i)public\.current_user_')).Count
+Write-Host "  (info) full-artifact mentions — auth.uid(): $authUidFull, public.current_user_: $currUserFull (0057 invariants expected to mention these as forbidden patterns)"
+
+if ($authUid -ne 0) { Write-Error "auth.uid() must not appear in 0052..0056 wrapper/core bodies."; exit 4 }
+if ($currUser -ne 0) { Write-Error "public.current_user_ must not appear in 0052..0056 wrapper/core bodies."; exit 4 }
 
 Write-Host "Static checks passed. Artifact is ready for apply via scripts/replay-gate4a-rpc.ps1."
+
