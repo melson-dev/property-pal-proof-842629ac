@@ -1,5 +1,5 @@
 // Gate 4A — Minimal "Talep Oluştur" dialog.
-// Fields: customer, op_type, currency, budgets, gross sqm, status, visibility.
+// Fields: customer, op_type, currency, budgets, gross sqm, status.
 // Advanced criteria (areas, features, vocab) intentionally NOT included.
 
 import { useState } from 'react';
@@ -11,7 +11,6 @@ import {
   CurrencyCode,
   OpType,
   StatusSlug,
-  Visibility,
   type CustomerRequestCreateInput,
 } from '@/lib/customer-requests.schemas';
 import { isGate4aApiError, mapGate4aApiErrorCode } from '@/lib/gate4a-ui-errors';
@@ -61,7 +60,6 @@ export function CustomerRequestCreateDialog({ workspaceId }: Props) {
   const [minSqm, setMinSqm] = useState('');
   const [maxSqm, setMaxSqm] = useState('');
   const [status, setStatus] = useState<'open' | 'paused' | 'fulfilled' | 'cancelled'>('open');
-  const [visibility, setVisibility] = useState<'private' | 'workspace'>('private');
 
   const customers = useQuery<CustomerOption[]>({
     queryKey: ['cr-customer-select', workspaceId],
@@ -113,7 +111,7 @@ export function CustomerRequestCreateDialog({ workspaceId }: Props) {
       customer_id: customerId,
       op_type: opType,
       currency_code: currency,
-      visibility,
+      visibility: 'private' as const,
       status_slug: status,
       budget_min: num(budgetMin),
       budget_max: num(budgetMax),
@@ -222,40 +220,20 @@ export function CustomerRequestCreateDialog({ workspaceId }: Props) {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label>{t('cr.status')}</Label>
-              <Select value={status} onValueChange={(v) => setStatus(v as typeof status)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {StatusSlug.options.map((s) => (
-                    <SelectItem key={s} value={s}>
-                      {t(`cr.status.${s}` as 'cr.status.open')}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label>{t('cr.visibility')}</Label>
-              <Select
-                value={visibility}
-                onValueChange={(v) => setVisibility(v as typeof visibility)}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {Visibility.options.map((v) => (
-                    <SelectItem key={v} value={v}>
-                      {t(`cr.visibility.${v}` as 'cr.visibility.private')}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+          <div className="space-y-1">
+            <Label>{t('cr.status')}</Label>
+            <Select value={status} onValueChange={(v) => setStatus(v as typeof status)}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {StatusSlug.options.map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {t(`cr.status.${s}` as 'cr.status.open')}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </div>
 
