@@ -60,6 +60,11 @@ export function CustomerRequestCreateDialog({ workspaceId }: Props) {
   const [minSqm, setMinSqm] = useState('');
   const [maxSqm, setMaxSqm] = useState('');
   const [status, setStatus] = useState<'open' | 'paused' | 'fulfilled' | 'cancelled'>('open');
+  const [budgetError, setBudgetError] = useState<string | null>(null);
+  const [sqmError, setSqmError] = useState<string | null>(null);
+
+  const BUDGET_ERR = 'Minimum bütçe, maksimum bütçeden yüksek olamaz.';
+  const SQM_ERR = 'Minimum m², maksimum m²\u2019den yüksek olamaz.';
 
   const customers = useQuery<CustomerOption[]>({
     queryKey: ['cr-customer-select', workspaceId],
