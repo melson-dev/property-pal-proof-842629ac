@@ -57,6 +57,14 @@ grant select on public.customers to authenticated;
 revoke insert, update, delete on public.contacts  from authenticated, anon, public;
 revoke insert, update, delete on public.customers from authenticated, anon, public;
 
+-- Also revoke TRUNCATE/REFERENCES/TRIGGER, which Supabase's default
+-- public-schema privileges otherwise grant to anon/authenticated/PUBLIC
+-- on every new table. TRUNCATE in particular bypasses RLS entirely.
+-- For environments that already replayed Gate 3 before this line existed,
+-- the corrective migration is 0029_gate3_revoke_client_table_write_privileges.sql.
+revoke truncate, references, trigger on public.contacts  from authenticated, anon, public;
+revoke truncate, references, trigger on public.customers from authenticated, anon, public;
+
 -- service_role keeps full access (default) — used only by reviewed RPCs in 0028.
 
 -- ============================================================================

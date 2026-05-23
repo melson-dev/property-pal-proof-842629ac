@@ -249,8 +249,8 @@ $sql12 = 'select grantee, table_name, privilege_type
  where table_schema = ''public''
    and table_name in (''contacts'',''customers'')
    and grantee in (''anon'',''authenticated'',''public'',''PUBLIC'')
-   and privilege_type in (''INSERT'',''UPDATE'',''DELETE'',''TRUNCATE'');'
-Run-Check 'No write grants on contacts/customers for anon/authenticated/public (expect 0 rows)' $sql12 -ExpectedExactRows 0
+   and privilege_type in (''INSERT'',''UPDATE'',''DELETE'',''TRUNCATE'',''REFERENCES'',''TRIGGER'');'
+Run-Check 'No write/structural grants on contacts/customers for anon/authenticated/public (expect 0 rows)' $sql12 -ExpectedExactRows 0
 
 Write-Host ''
 Write-Host 'Gate 3 verification completed successfully.'
