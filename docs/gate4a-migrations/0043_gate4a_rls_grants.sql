@@ -16,10 +16,18 @@
 -- Grants posture (do NOT rely on Supabase defaults):
 --   - SELECT explicitly GRANTed to `authenticated` on all 10 tables.
 --     RLS still filters which rows are visible.
---   - INSERT/UPDATE/DELETE explicitly REVOKEd from `PUBLIC` and
---     `authenticated` on all 10 tables.
---   - All privileges (SELECT/INSERT/UPDATE/DELETE) explicitly REVOKEd from
---     `anon` on all 10 tables. anon must see nothing and write nothing.
+--   - Full defensive REVOKE of INSERT, UPDATE, DELETE, TRUNCATE,
+--     REFERENCES, TRIGGER, MAINTAIN from `anon`, `authenticated`,
+--     and `PUBLIC` on all 10 tables. TRUNCATE bypasses RLS; PG17
+--     MAINTAIN (VACUUM/ANALYZE/CLUSTER/REINDEX/LOCK TABLE) is a
+--     tenant-wide DoS surface and is not a client capability.
+--   - SELECT explicitly REVOKEd from `anon` on all 10 tables.
+--     anon must see nothing and write nothing.
+--   - service_role retains default ALL grants (server RPCs in 0052+).
+--
+-- For already-replayed environments, the corrective migration
+-- 0051_gate4a_revoke_client_table_write_privileges.sql applies the
+-- same defensive revoke without re-running this whole file.
 
 BEGIN;
 
