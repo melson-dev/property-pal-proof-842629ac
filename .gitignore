@@ -35,3 +35,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Locally generated artifacts (e.g. gate4a RPC consolidation scripts)
+.generated/
+
+# Local filled seed files with real UUIDs — never commit
+supabase/seeds/local/
