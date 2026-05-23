@@ -505,7 +505,15 @@ export function handleSetCustomerRequestVocabBuildingAgePrefs(
 
 // ---------- read: default list (no app_event emitted) ----------
 
-export type CustomerRequestListResult = { ok: true; rows: unknown[] };
+type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | { [k: string]: JsonValue }
+  | JsonValue[];
+
+export type CustomerRequestListResult = { ok: true; rows: JsonValue[] };
 
 export async function handleListDefaultCustomerRequests(
   data: CustomerRequestDefaultListInput,
@@ -522,7 +530,8 @@ export async function handleListDefaultCustomerRequests(
     },
     ctx,
   );
-  const rows = Array.isArray(dto.rows) ? (dto.rows as unknown[]) : [];
+  const rows = Array.isArray(dto.rows) ? (dto.rows as JsonValue[]) : [];
   // No recordEventBestEffort call — default_list never emits an app_event.
   return { ok: true, rows };
 }
+
