@@ -12,7 +12,7 @@
 //
 // HARD RULE (asserted by G4A-S14):
 //   `_actor_user_id` must come ONLY from context.userId. No handler may
-//   ever read `data._actor_user_id` / `data.actor_user_id` / `data.userId`.
+//   ever read actor/user fields from the input payload (data.*).
 //   Schemas are .strict() so spoof fields are rejected at parse time too.
 //
 // Default list: POST chosen to match Gate 3's existing server-fn convention
