@@ -211,23 +211,36 @@ export function CustomerRequestCreateDialog({ workspaceId }: Props) {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label>{t('cr.budget_max')}</Label>
-              <Input
-                inputMode="decimal"
-                value={budgetMax}
-                onChange={(e) => setBudgetMax(e.target.value)}
-              />
+          <div className="space-y-1">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>{t('cr.budget_max')}</Label>
+                <Input
+                  inputMode="decimal"
+                  value={budgetMax}
+                  onChange={(e) => {
+                    setBudgetMax(e.target.value);
+                    if (budgetError) setBudgetError(null);
+                  }}
+                  aria-invalid={!!budgetError}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>{t('cr.budget_min')}</Label>
+                <Input
+                  inputMode="decimal"
+                  value={budgetMin}
+                  onChange={(e) => {
+                    setBudgetMin(e.target.value);
+                    if (budgetError) setBudgetError(null);
+                  }}
+                  aria-invalid={!!budgetError}
+                />
+              </div>
             </div>
-            <div className="space-y-1">
-              <Label>{t('cr.budget_min')}</Label>
-              <Input
-                inputMode="decimal"
-                value={budgetMin}
-                onChange={(e) => setBudgetMin(e.target.value)}
-              />
-            </div>
+            {budgetError && (
+              <p className="text-sm text-destructive">{budgetError}</p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
