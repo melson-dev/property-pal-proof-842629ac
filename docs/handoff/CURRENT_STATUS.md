@@ -28,7 +28,11 @@
 
 - **Gate 4A RPC apply.** Consolidated artifact
   `/mnt/documents/gate4a_rpc_consolidated.sql`
-  (SHA-256 `92b9841015fd940019370b38eb5259fcbfdb278eb472bb1d9dcfeded469185f7`)
+  (SHA-256 `439cd698ee4479c9a2acf9d19e8c9fc60997c8c4c4a25d52fe354d8483875f81`;
+  re-baselined after provenance review — prior unreproducible handoff SHA
+  `92b9841015fd940019370b38eb5259fcbfdb278eb472bb1d9dcfeded469185f7` is
+  superseded. Surface: **13 private mutation cores + 14 public wrappers,
+  `default_list` is a public read RPC.**)
   is prepared and reviewed, NOT applied.
 - All downstream work that depends on Gate 4A RPC:
   - TypeScript server functions for `customer_request.*`.
