@@ -60,6 +60,11 @@ export function CustomerRequestCreateDialog({ workspaceId }: Props) {
   const [minSqm, setMinSqm] = useState('');
   const [maxSqm, setMaxSqm] = useState('');
   const [status, setStatus] = useState<'open' | 'paused' | 'fulfilled' | 'cancelled'>('open');
+  const [budgetError, setBudgetError] = useState<string | null>(null);
+  const [sqmError, setSqmError] = useState<string | null>(null);
+
+  const BUDGET_ERR = 'Minimum bütçe, maksimum bütçeden yüksek olamaz.';
+  const SQM_ERR = 'Minimum m², maksimum m²\u2019den yüksek olamaz.';
 
   const customers = useQuery<CustomerOption[]>({
     queryKey: ['cr-customer-select', workspaceId],
@@ -99,6 +104,8 @@ export function CustomerRequestCreateDialog({ workspaceId }: Props) {
       setBudgetMax('');
       setMinSqm('');
       setMaxSqm('');
+      setBudgetError(null);
+      setSqmError(null);
     },
     onError: () => toast.error(mapGate4aApiErrorCode('gate4a.internal_error')),
   });
@@ -107,17 +114,39 @@ export function CustomerRequestCreateDialog({ workspaceId }: Props) {
 
   const onSubmit = () => {
     if (!customerId) return;
-    m.mutate({
-      customer_id: customerId,
-      op_type: opType,
-      currency_code: currency,
-      visibility: 'private' as const,
-      status_slug: status,
-      budget_min: num(budgetMin),
-      budget_max: num(budgetMax),
-      min_gross_sqm: intOrUndef(minSqm),
-      max_gross_sqm: intOrUndef(maxSqm),
-    });
+    const bMin = num(budgetMin);
+    const bMax = num(budgetMax);
+    const sMin = intOrUndef(minSqm);
+    const sMax = intOrUndef(maxSqm);
+    let ok = true;
+    if (bMin !== undefined && bMax !== undefined && bMin > bMax) {
+      setBudgetError(BUDGET_ERR);
+      ok = false;
+    } else {
+      setBudgetError(null);
+    }
+    if (sMin !== undefined && sMax !== undefined && sMin > sMax) {
+      setSqmError(SQM_ERR);
+      ok = false;
+    } else {
+      setSqmError(null);
+    }
+    if (!ok) return;
+    try {
+      m.mutate({
+        customer_id: customerId,
+        op_type: opType,
+        currency_code: currency,
+        visibility: 'private' as const,
+        status_slug: status,
+        budget_min: bMin,
+        budget_max: bMax,
+        min_gross_sqm: sMin,
+        max_gross_sqm: sMax,
+      });
+    } catch {
+      toast.error(mapGate4aApiErrorCode('gate4a.internal_error'));
+    }
   };
 
   return (
@@ -182,42 +211,66 @@ export function CustomerRequestCreateDialog({ workspaceId }: Props) {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label>{t('cr.budget_max')}</Label>
-              <Input
-                inputMode="decimal"
-                value={budgetMax}
-                onChange={(e) => setBudgetMax(e.target.value)}
-              />
+          <div className="space-y-1">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>{t('cr.budget_max')}</Label>
+                <Input
+                  inputMode="decimal"
+                  value={budgetMax}
+                  onChange={(e) => {
+                    setBudgetMax(e.target.value);
+                    if (budgetError) setBudgetError(null);
+                  }}
+                  aria-invalid={!!budgetError}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>{t('cr.budget_min')}</Label>
+                <Input
+                  inputMode="decimal"
+                  value={budgetMin}
+                  onChange={(e) => {
+                    setBudgetMin(e.target.value);
+                    if (budgetError) setBudgetError(null);
+                  }}
+                  aria-invalid={!!budgetError}
+                />
+              </div>
             </div>
-            <div className="space-y-1">
-              <Label>{t('cr.budget_min')}</Label>
-              <Input
-                inputMode="decimal"
-                value={budgetMin}
-                onChange={(e) => setBudgetMin(e.target.value)}
-              />
-            </div>
+            {budgetError && (
+              <p className="text-sm text-destructive">{budgetError}</p>
+            )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label>{t('cr.min_sqm')}</Label>
-              <Input
-                inputMode="numeric"
-                value={minSqm}
-                onChange={(e) => setMinSqm(e.target.value)}
-              />
+          <div className="space-y-1">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>{t('cr.min_sqm')}</Label>
+                <Input
+                  inputMode="numeric"
+                  value={minSqm}
+                  onChange={(e) => {
+                    setMinSqm(e.target.value);
+                    if (sqmError) setSqmError(null);
+                  }}
+                  aria-invalid={!!sqmError}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>{t('cr.max_sqm')}</Label>
+                <Input
+                  inputMode="numeric"
+                  value={maxSqm}
+                  onChange={(e) => {
+                    setMaxSqm(e.target.value);
+                    if (sqmError) setSqmError(null);
+                  }}
+                  aria-invalid={!!sqmError}
+                />
+              </div>
             </div>
-            <div className="space-y-1">
-              <Label>{t('cr.max_sqm')}</Label>
-              <Input
-                inputMode="numeric"
-                value={maxSqm}
-                onChange={(e) => setMaxSqm(e.target.value)}
-              />
-            </div>
+            {sqmError && <p className="text-sm text-destructive">{sqmError}</p>}
           </div>
 
           <div className="space-y-1">
