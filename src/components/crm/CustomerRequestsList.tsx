@@ -9,13 +9,10 @@ import { supabase } from '@/integrations/supabase/client';
 import {
   listDefaultCustomerRequests,
   setCustomerRequestStatus,
-  setCustomerRequestVisibility,
 } from '@/lib/customer-requests.functions';
 import {
   StatusSlug,
-  Visibility,
   type CustomerRequestSetStatusInput,
-  type CustomerRequestSetVisibilityInput,
 } from '@/lib/customer-requests.schemas';
 import { isGate4aApiError, mapGate4aApiErrorCode } from '@/lib/gate4a-ui-errors';
 import { useCurrentWorkspace } from '@/hooks/useCurrentWorkspace';
@@ -149,24 +146,11 @@ export function CustomerRequestsList() {
 
   const qc = useQueryClient();
   const statusFn = useServerFn(setCustomerRequestStatus);
-  const visFn = useServerFn(setCustomerRequestVisibility);
   const invalidate = () =>
     qc.invalidateQueries({ queryKey: ['customer-requests', workspaceId] });
 
   const statusMut = useMutation({
     mutationFn: (data: CustomerRequestSetStatusInput) => statusFn({ data }),
-    onSuccess: (r) => {
-      if (isGate4aApiError(r)) {
-        toast.error(mapGate4aApiErrorCode(r.error.code));
-        return;
-      }
-      toast.success(t('common.success'));
-      invalidate();
-    },
-    onError: () => toast.error(mapGate4aApiErrorCode('gate4a.internal_error')),
-  });
-  const visMut = useMutation({
-    mutationFn: (data: CustomerRequestSetVisibilityInput) => visFn({ data }),
     onSuccess: (r) => {
       if (isGate4aApiError(r)) {
         toast.error(mapGate4aApiErrorCode(r.error.code));
@@ -199,19 +183,18 @@ export function CustomerRequestsList() {
               <TableHead>{t('cr.budget')}</TableHead>
               <TableHead>{t('cr.sqm')}</TableHead>
               <TableHead>{t('cr.status')}</TableHead>
-              <TableHead>{t('cr.visibility')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {q.isLoading ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center text-muted-foreground">
+                <TableCell colSpan={5} className="text-center text-muted-foreground">
                   {t('common.loading')}
                 </TableCell>
               </TableRow>
             ) : rows.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center text-muted-foreground">
+                <TableCell colSpan={5} className="text-center text-muted-foreground">
                   {t('cr.empty')}
                 </TableCell>
               </TableRow>
@@ -260,32 +243,6 @@ export function CustomerRequestsList() {
                           {StatusSlug.options.map((s) => (
                             <SelectItem key={s} value={s}>
                               {t(`cr.status.${s}` as CrmKey)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </TableCell>
-                    <TableCell>
-                      <Select
-                        value={
-                          r.visibility === 'private' || r.visibility === 'workspace'
-                            ? r.visibility
-                            : ''
-                        }
-                        onValueChange={(v) =>
-                          visMut.mutate({
-                            request_id: r.id,
-                            visibility: v as (typeof Visibility.options)[number],
-                          })
-                        }
-                      >
-                        <SelectTrigger className="w-40" aria-label={t('cr.change_visibility')}>
-                          <SelectValue placeholder="—" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {Visibility.options.map((v) => (
-                            <SelectItem key={v} value={v}>
-                              {t(`cr.visibility.${v}` as CrmKey)}
                             </SelectItem>
                           ))}
                         </SelectContent>
