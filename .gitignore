@@ -36,8 +36,8 @@ dist-ssr
 *.sln
 *.sw?
 
-# Locally generated artifacts (e.g. gate4a RPC consolidation scripts)
+# Locally generated artifacts
 .generated/
 
-# Local filled seed files with real UUIDs — never commit
+# Local filled seed files with real UUIDs - never commit
 supabase/seeds/local/
