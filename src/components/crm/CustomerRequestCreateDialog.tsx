@@ -243,23 +243,34 @@ export function CustomerRequestCreateDialog({ workspaceId }: Props) {
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label>{t('cr.min_sqm')}</Label>
-              <Input
-                inputMode="numeric"
-                value={minSqm}
-                onChange={(e) => setMinSqm(e.target.value)}
-              />
+          <div className="space-y-1">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>{t('cr.min_sqm')}</Label>
+                <Input
+                  inputMode="numeric"
+                  value={minSqm}
+                  onChange={(e) => {
+                    setMinSqm(e.target.value);
+                    if (sqmError) setSqmError(null);
+                  }}
+                  aria-invalid={!!sqmError}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>{t('cr.max_sqm')}</Label>
+                <Input
+                  inputMode="numeric"
+                  value={maxSqm}
+                  onChange={(e) => {
+                    setMaxSqm(e.target.value);
+                    if (sqmError) setSqmError(null);
+                  }}
+                  aria-invalid={!!sqmError}
+                />
+              </div>
             </div>
-            <div className="space-y-1">
-              <Label>{t('cr.max_sqm')}</Label>
-              <Input
-                inputMode="numeric"
-                value={maxSqm}
-                onChange={(e) => setMaxSqm(e.target.value)}
-              />
-            </div>
+            {sqmError && <p className="text-sm text-destructive">{sqmError}</p>}
           </div>
 
           <div className="space-y-1">
