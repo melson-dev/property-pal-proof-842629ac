@@ -14,16 +14,177 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      platform_admin_audit: {
+        Row: {
+          action: Database["public"]["Enums"]["platform_admin_audit_action"]
+          actor_user_id: string | null
+          created_at: string
+          id: number
+          reason: string
+          target_user_id: string | null
+        }
+        Insert: {
+          action: Database["public"]["Enums"]["platform_admin_audit_action"]
+          actor_user_id?: string | null
+          created_at?: string
+          id?: number
+          reason: string
+          target_user_id?: string | null
+        }
+        Update: {
+          action?: Database["public"]["Enums"]["platform_admin_audit_action"]
+          actor_user_id?: string | null
+          created_at?: string
+          id?: number
+          reason?: string
+          target_user_id?: string | null
+        }
+        Relationships: []
+      }
+      platform_admins: {
+        Row: {
+          granted_at: string
+          granted_by: string | null
+          reason: string
+          user_id: string
+        }
+        Insert: {
+          granted_at?: string
+          granted_by?: string | null
+          reason: string
+          user_id: string
+        }
+        Update: {
+          granted_at?: string
+          granted_by?: string | null
+          reason?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      profiles: {
+        Row: {
+          created_at: string
+          display_name: string | null
+          id: string
+          locale: string
+          timezone: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          display_name?: string | null
+          id: string
+          locale?: string
+          timezone?: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          display_name?: string | null
+          id?: string
+          locale?: string
+          timezone?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      workspace_members: {
+        Row: {
+          created_at: string
+          role: Database["public"]["Enums"]["workspace_role"]
+          user_id: string
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          role: Database["public"]["Enums"]["workspace_role"]
+          user_id: string
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          role?: Database["public"]["Enums"]["workspace_role"]
+          user_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_members_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workspaces: {
+        Row: {
+          created_at: string
+          currency: string
+          id: string
+          is_personal: boolean
+          locale: string
+          name: string
+          owner_user_id: string
+          slug: string
+          timezone: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          currency?: string
+          id?: string
+          is_personal?: boolean
+          locale?: string
+          name: string
+          owner_user_id: string
+          slug: string
+          timezone?: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          currency?: string
+          id?: string
+          is_personal?: boolean
+          locale?: string
+          name?: string
+          owner_user_id?: string
+          slug?: string
+          timezone?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      current_user_has_min_workspace_role: {
+        Args: {
+          _min: Database["public"]["Enums"]["workspace_role"]
+          _workspace_id: string
+        }
+        Returns: boolean
+      }
+      current_user_has_workspace_role: {
+        Args: {
+          _role: Database["public"]["Enums"]["workspace_role"]
+          _workspace_id: string
+        }
+        Returns: boolean
+      }
+      current_user_is_platform_admin: { Args: never; Returns: boolean }
+      current_user_is_workspace_member: {
+        Args: { _workspace_id: string }
+        Returns: boolean
+      }
     }
     Enums: {
-      [_ in never]: never
+      platform_admin_audit_action: "granted" | "revoked" | "seeded"
+      workspace_role: "viewer" | "agent" | "admin" | "owner"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -150,6 +311,9 @@ export type CompositeTypes<
 
 export const Constants = {
   public: {
-    Enums: {},
+    Enums: {
+      platform_admin_audit_action: ["granted", "revoked", "seeded"],
+      workspace_role: ["viewer", "agent", "admin", "owner"],
+    },
   },
 } as const
