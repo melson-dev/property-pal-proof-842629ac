@@ -52,17 +52,17 @@ $sql1 = 'select t.typname
 Run-Check 'Gate 4-0 enums exist: op_type, visibility, area_level, currency_code (expect 4 rows)' $sql1 -ExpectedExactRows 4
 
 # 2) Enum value sets are exactly as approved
-$sql2 = 'select t.typname, array_agg(e.enumlabel order by e.enumsortorder) as labels
+$sql2 = 'select t.typname, array_agg(e.enumlabel::text order by e.enumsortorder) as labels
   from pg_type t
   join pg_enum e on e.enumtypid = t.oid
   join pg_namespace n on n.oid = t.typnamespace
  where n.nspname = ''public''
    and t.typname in (''op_type'',''visibility'',''area_level'',''currency_code'')
  group by t.typname
-having (t.typname = ''op_type''       and array_agg(e.enumlabel order by e.enumsortorder) = ARRAY[''sale'',''rent''])
-    or (t.typname = ''visibility''    and array_agg(e.enumlabel order by e.enumsortorder) = ARRAY[''private'',''workspace''])
-    or (t.typname = ''area_level''    and array_agg(e.enumlabel order by e.enumsortorder) = ARRAY[''country'',''province'',''district''])
-    or (t.typname = ''currency_code'' and array_agg(e.enumlabel order by e.enumsortorder) = ARRAY[''TRY'',''USD'',''EUR'',''GBP''])
+having (t.typname = ''op_type''       and array_agg(e.enumlabel::text order by e.enumsortorder) = ARRAY[''sale'',''rent''])
+    or (t.typname = ''visibility''    and array_agg(e.enumlabel::text order by e.enumsortorder) = ARRAY[''private'',''workspace''])
+    or (t.typname = ''area_level''    and array_agg(e.enumlabel::text order by e.enumsortorder) = ARRAY[''country'',''province'',''district''])
+    or (t.typname = ''currency_code'' and array_agg(e.enumlabel::text order by e.enumsortorder) = ARRAY[''TRY'',''USD'',''EUR'',''GBP''])
  order by t.typname;'
 Run-Check 'Gate 4-0 enum values match approved sets (expect 4 rows)' $sql2 -ExpectedExactRows 4
 
