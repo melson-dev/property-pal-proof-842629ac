@@ -104,6 +104,8 @@ export function CustomerRequestCreateDialog({ workspaceId }: Props) {
       setBudgetMax('');
       setMinSqm('');
       setMaxSqm('');
+      setBudgetError(null);
+      setSqmError(null);
     },
     onError: () => toast.error(mapGate4aApiErrorCode('gate4a.internal_error')),
   });
@@ -112,17 +114,39 @@ export function CustomerRequestCreateDialog({ workspaceId }: Props) {
 
   const onSubmit = () => {
     if (!customerId) return;
-    m.mutate({
-      customer_id: customerId,
-      op_type: opType,
-      currency_code: currency,
-      visibility: 'private' as const,
-      status_slug: status,
-      budget_min: num(budgetMin),
-      budget_max: num(budgetMax),
-      min_gross_sqm: intOrUndef(minSqm),
-      max_gross_sqm: intOrUndef(maxSqm),
-    });
+    const bMin = num(budgetMin);
+    const bMax = num(budgetMax);
+    const sMin = intOrUndef(minSqm);
+    const sMax = intOrUndef(maxSqm);
+    let ok = true;
+    if (bMin !== undefined && bMax !== undefined && bMin > bMax) {
+      setBudgetError(BUDGET_ERR);
+      ok = false;
+    } else {
+      setBudgetError(null);
+    }
+    if (sMin !== undefined && sMax !== undefined && sMin > sMax) {
+      setSqmError(SQM_ERR);
+      ok = false;
+    } else {
+      setSqmError(null);
+    }
+    if (!ok) return;
+    try {
+      m.mutate({
+        customer_id: customerId,
+        op_type: opType,
+        currency_code: currency,
+        visibility: 'private' as const,
+        status_slug: status,
+        budget_min: bMin,
+        budget_max: bMax,
+        min_gross_sqm: sMin,
+        max_gross_sqm: sMax,
+      });
+    } catch {
+      toast.error(mapGate4aApiErrorCode('gate4a.internal_error'));
+    }
   };
 
   return (
