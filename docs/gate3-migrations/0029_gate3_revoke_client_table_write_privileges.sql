@@ -13,6 +13,11 @@
 --   despite the "SELECT-only for clients" posture. REFERENCES and TRIGGER
 --   are lower-risk but still violate the "no client write surface" rule.
 --
+-- Defensive form: revoke INSERT/UPDATE/DELETE as well, even if current
+--   discovery does not show them. Costs nothing if they are already absent
+--   (REVOKE is idempotent), and prevents a future default-privileges drift
+--   from silently re-granting them.
+--
 -- Scope: contacts + customers only. Discovery query confirmed no Gate 1
 --   or Gate 2 public tables are affected.
 --
@@ -20,8 +25,11 @@
 --   - No RLS policy changes.
 --   - No schema/data changes.
 --   - service_role privileges untouched (default ALL remains).
+--   - Client SELECT is preserved (granted explicitly in 0026).
+--   - Server flows go through service_role, so approved app/server paths
+--     are not affected.
 --   - Idempotent: REVOKE on already-revoked privileges is a no-op.
 
-revoke truncate, references, trigger
-  on public.contacts, public.customers
-  from anon, authenticated, public;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
+  ON TABLE public.contacts, public.customers
+  FROM anon, authenticated, PUBLIC;
