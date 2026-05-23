@@ -33,14 +33,17 @@ Snapshot as of handoff. Update this file when status changes.
   `0054_gate4a_rpc_core_status_visibility_trash_restore.sql`,
   `0055_gate4a_rpc_core_set_prefs.sql`,
   `0056_gate4a_rpc_public_wrappers.sql`,
-  `0057_gate4a_rpc_grants_and_invariants.sql`.
-- Separately apply `0060_gate4a_area_weight_check.sql` after.
+  `0057_gate4a_rpc_grants_and_invariants.sql`,
+  `0060_gate4a_area_weight_check.sql`.
+- `0060_gate4a_area_weight_check.sql` is **inside** the consolidated
+  artifact; do NOT apply it as a separate step.
 
 ## Forbidden until Gate 4A RPC is applied AND verified green
 
 - Emitting any `customer_request.*` app_event from server functions.
 - Implementing TypeScript server functions that call
-  `server_gate4a_customer_request_*` RPCs.
+  `server_gate4a_request_*` RPCs.
+
 - Building UI for customer requests.
 - Starting Gate 4B properties work.
 - Starting Customer Memory or Activities.
