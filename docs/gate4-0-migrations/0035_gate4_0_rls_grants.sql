@@ -88,17 +88,21 @@ REVOKE ALL ON public.areas             FROM anon;
 REVOKE ALL ON public.vocabulary_terms  FROM anon;
 REVOKE ALL ON public.feature_tag       FROM anon;
 
--- Explicit defense-in-depth: even if a future default-privilege grant
--- or a Supabase template tries to add table-level INSERT/UPDATE/DELETE
--- to PUBLIC / anon / authenticated, these REVOKE statements ensure
--- end-user roles cannot mutate vocabulary tables directly. Writes
--- must go through service-role admin RPCs.
-REVOKE INSERT, UPDATE, DELETE ON public.areas
-  FROM public, anon, authenticated;
-REVOKE INSERT, UPDATE, DELETE ON public.vocabulary_terms
-  FROM public, anon, authenticated;
-REVOKE INSERT, UPDATE, DELETE ON public.feature_tag
-  FROM public, anon, authenticated;
+-- Explicit defense-in-depth: Supabase's default privileges on the
+-- `public` schema grant ALL table privileges (including TRUNCATE,
+-- REFERENCES, TRIGGER, and PostgreSQL 17's MAINTAIN) to anon,
+-- authenticated, and PUBLIC on newly created tables. TRUNCATE
+-- bypasses RLS entirely; MAINTAIN exposes VACUUM/ANALYZE/CLUSTER/
+-- REINDEX/LOCK TABLE which is a tenant-wide DoS surface. None of
+-- these are client capabilities. Server flows go through
+-- service_role, which is unaffected by these revokes.
+--
+-- Already-replayed environments must apply
+-- docs/gate4-0-migrations/0037_gate4_0_revoke_client_table_write_privileges.sql
+-- as a forward-only corrective; this block is the fresh-replay path.
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN
+  ON TABLE public.vocabulary_terms, public.areas, public.feature_tag
+  FROM anon, authenticated, PUBLIC;
 
 -- service_role is the implicit writer; no explicit grant is needed
 -- because it bypasses RLS and already has table privileges via the
