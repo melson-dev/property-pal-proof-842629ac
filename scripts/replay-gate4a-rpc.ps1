@@ -1,12 +1,15 @@
 #requires -Version 5.1
 # Gate 4A RPC consolidated apply.
-# - Rebuilds /mnt/documents/gate4a_rpc_consolidated.sql from the 7 source
-#   fragments via strict literal concatenation (BEGIN;\n + fragments + COMMIT;\n).
+# - Rebuilds .generated/gate4a_rpc_consolidated.sql (repo-local) from the 7
+#   source fragments via strict literal concatenation (BEGIN;\n + fragments
+#   + COMMIT;\n) in BINARY mode, normalizing on-disk CRLF→LF so the artifact
+#   matches the canonical LF-only SHA on any platform.
 # - Refuses to apply unless SHA-256 matches the canonical re-baselined value.
 # - Verifies transaction boundaries.
 # - Applies via psql -f (artifact owns its own outer transaction; do NOT pass
 #   --single-transaction).
 # - Never prints $env:DB_URL.
+
 
 $ErrorActionPreference = 'Stop'
 
