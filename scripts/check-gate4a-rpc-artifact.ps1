@@ -22,10 +22,25 @@ foreach ($f in $Fragments) {
   if (-not (Test-Path -LiteralPath $f)) { Write-Error "Missing fragment: $f"; exit 1 }
 }
 
-$OutDir  = '/mnt/documents'
+$OutDir  = Join-Path $RepoRoot '.generated'
 $OutPath = Join-Path $OutDir 'gate4a_rpc_consolidated.sql'
 if (-not (Test-Path -LiteralPath $OutDir)) {
   New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+}
+
+# Binary-safe LF normalization: canonical SHA was computed with LF-only
+# fragments. On Windows with git autocrlf, on-disk fragments may contain
+# CRLF; strip every 0x0D byte before writing so the artifact is byte-for-byte
+# identical regardless of checkout line-ending policy. No other normalization.
+function Strip-CR([byte[]]$src) {
+  $dst = New-Object byte[] $src.Length
+  $j = 0
+  for ($i = 0; $i -lt $src.Length; $i++) {
+    if ($src[$i] -ne 0x0D) { $dst[$j] = $src[$i]; $j++ }
+  }
+  $out = New-Object byte[] $j
+  [Array]::Copy($dst, 0, $out, 0, $j)
+  return ,$out
 }
 
 $LF = [byte[]](0x0A)
@@ -36,11 +51,12 @@ $fs = [System.IO.File]::Open($OutPath, [System.IO.FileMode]::Create, [System.IO.
 try {
   $fs.Write($Begin, 0, $Begin.Length); $fs.Write($LF, 0, $LF.Length)
   foreach ($f in $Fragments) {
-    $bytes = [System.IO.File]::ReadAllBytes($f)
+    $bytes = Strip-CR ([System.IO.File]::ReadAllBytes($f))
     $fs.Write($bytes, 0, $bytes.Length)
   }
   $fs.Write($Commit, 0, $Commit.Length); $fs.Write($LF, 0, $LF.Length)
 } finally { $fs.Close() }
+
 
 $ActualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $OutPath).Hash.ToLower()
 $size      = (Get-Item $OutPath).Length
