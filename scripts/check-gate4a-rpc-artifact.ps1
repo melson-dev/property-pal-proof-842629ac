@@ -1,0 +1,82 @@
+#requires -Version 5.1
+# Static / dry-run check of the Gate 4A RPC consolidated artifact.
+# Rebuilds the artifact, verifies SHA-256, verifies transaction boundaries,
+# and runs static text checks. Does NOT touch the database.
+
+$ErrorActionPreference = 'Stop'
+
+$ExpectedSha = '439cd698ee4479c9a2acf9d19e8c9fc60997c8c4c4a25d52fe354d8483875f81'
+
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+$Fragments = @(
+  'docs/gate4a-rpc-migrations/0052_gate4a_rpc_helpers.sql',
+  'docs/gate4a-rpc-migrations/0053_gate4a_rpc_core_create_update.sql',
+  'docs/gate4a-rpc-migrations/0054_gate4a_rpc_core_status_visibility_trash_restore.sql',
+  'docs/gate4a-rpc-migrations/0055_gate4a_rpc_core_set_prefs.sql',
+  'docs/gate4a-rpc-migrations/0056_gate4a_rpc_public_wrappers.sql',
+  'docs/gate4a-rpc-migrations/0057_gate4a_rpc_grants_and_invariants.sql',
+  'docs/gate4a-rpc-migrations/0060_gate4a_area_weight_check.sql'
+) | ForEach-Object { Join-Path $RepoRoot $_ }
+
+foreach ($f in $Fragments) {
+  if (-not (Test-Path -LiteralPath $f)) { Write-Error "Missing fragment: $f"; exit 1 }
+}
+
+$OutDir  = '/mnt/documents'
+$OutPath = Join-Path $OutDir 'gate4a_rpc_consolidated.sql'
+if (-not (Test-Path -LiteralPath $OutDir)) {
+  New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+}
+
+$LF = [byte[]](0x0A)
+$Begin  = [System.Text.Encoding]::ASCII.GetBytes("BEGIN;")
+$Commit = [System.Text.Encoding]::ASCII.GetBytes("COMMIT;")
+
+$fs = [System.IO.File]::Open($OutPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write)
+try {
+  $fs.Write($Begin, 0, $Begin.Length); $fs.Write($LF, 0, $LF.Length)
+  foreach ($f in $Fragments) {
+    $bytes = [System.IO.File]::ReadAllBytes($f)
+    $fs.Write($bytes, 0, $bytes.Length)
+  }
+  $fs.Write($Commit, 0, $Commit.Length); $fs.Write($LF, 0, $LF.Length)
+} finally { $fs.Close() }
+
+$ActualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $OutPath).Hash.ToLower()
+$size      = (Get-Item $OutPath).Length
+$lines     = (Get-Content -LiteralPath $OutPath).Count
+Write-Host "Artifact: $OutPath"
+Write-Host "Size:     $size bytes  Lines: $lines"
+Write-Host "SHA-256:  $ActualSha"
+Write-Host "Expected: $ExpectedSha"
+
+if ($ActualSha -ne $ExpectedSha) { Write-Error "SHA-256 mismatch."; exit 2 }
+
+$content = Get-Content -LiteralPath $OutPath -Raw
+$beginCount  = ([regex]::Matches($content, '(?im)^\s*BEGIN\s*;')).Count
+$commitCount = ([regex]::Matches($content, '(?im)^\s*COMMIT\s*;')).Count
+$startTxn    = ([regex]::Matches($content, '(?im)^\s*START\s+TRANSACTION')).Count
+$savepoints  = ([regex]::Matches($content, '(?im)^\s*(SAVEPOINT|ROLLBACK\s+TO|RELEASE\s+SAVEPOINT)\b')).Count
+Write-Host "BEGIN=$beginCount COMMIT=$commitCount START_TXN=$startTxn SAVEPOINTs=$savepoints"
+if ($beginCount -ne 1 -or $commitCount -ne 1 -or $startTxn -ne 0 -or $savepoints -ne 0) {
+  Write-Error "Transaction-boundary invariant violated."; exit 3
+}
+
+# Static text checks.
+$wrappers = ([regex]::Matches($content, '(?im)create\s+or\s+replace\s+function\s+public\.server_gate4a_')).Count
+$privCores = ([regex]::Matches($content, '(?im)create\s+or\s+replace\s+function\s+private\._internal_gate4a_')).Count
+$defOnly  = ([regex]::Matches($content, '(?im)security\s+definer')).Count
+$badSrch  = ([regex]::Matches($content, "(?im)security\s+definer\b(?:[^;]|\n)*?language\s+(plpgsql|sql)\b(?:(?!set\s+search_path\s*=\s*'')[\s\S])*?\$\$")).Count
+$authUid  = ([regex]::Matches($content, '(?i)auth\.uid\s*\(')).Count
+$currUser = ([regex]::Matches($content, '(?i)public\.current_user_')).Count
+
+Write-Host "public.server_gate4a_* CREATE OR REPLACE occurrences: $wrappers"
+Write-Host "private._internal_gate4a_* CREATE OR REPLACE occurrences: $privCores"
+Write-Host "SECURITY DEFINER occurrences: $defOnly"
+Write-Host "auth.uid() occurrences in body: $authUid"
+Write-Host "public.current_user_ occurrences in body: $currUser"
+
+if ($authUid -ne 0) { Write-Error "auth.uid() must not appear in RPC bodies."; exit 4 }
+if ($currUser -ne 0) { Write-Error "public.current_user_ must not appear in RPC bodies."; exit 4 }
+
+Write-Host "Static checks passed. Artifact is ready for apply via scripts/replay-gate4a-rpc.ps1."
