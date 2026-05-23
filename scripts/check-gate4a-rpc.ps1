@@ -43,7 +43,14 @@ where n.nspname = 'public' and p.proname = 'server_gate4a_request_default_list'
 if ($hasDefault -lt 1) { Write-Error "Missing public read RPC server_gate4a_request_default_list."; exit 2 }
 Write-Host "default_list public read RPC: present"
 
-# 3) All SECURITY DEFINER functions in private + public Gate 4A surface use search_path = ''.
+# 3) All SECURITY DEFINER functions in private + public Gate 4A surface
+#    must have an empty search_path. Accept the same forms the 0057
+#    apply-time invariant accepts:
+#      search_path=          (PG canonical when set to empty literal)
+#      search_path=""
+#      search_path=''
+#    Reject any search_path proconfig entry that mentions 'public' or
+#    'private'. Reject functions with no search_path proconfig at all.
 $badSearch = Invoke-Psql @"
 select n.nspname || '.' || p.proname
 from pg_proc p
@@ -54,16 +61,24 @@ where p.prosecdef
     (n.nspname = 'private' and (p.proname like '\_internal\_gate4a\_%' escape '\'
                               or p.proname like '\_gate4a\_%' escape '\'))
   )
-  and not exists (
-    select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) cfg
-    where cfg = 'search_path='
+  and (
+    not exists (
+      select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) cfg
+      where cfg ~ '^search_path=(|""""|'''')`$'
+    )
+    or exists (
+      select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) cfg
+      where cfg like 'search_path=%'
+        and (cfg ~* 'public' or cfg ~* 'private')
+    )
   )
 "@
 if ($badSearch) {
-  Write-Error "SECURITY DEFINER fns missing search_path='':`n$badSearch"
+  Write-Error "SECURITY DEFINER fns with non-empty or missing search_path:`n$badSearch"
   exit 3
 }
-Write-Host "All Gate 4A SECURITY DEFINER fns use search_path=''."
+Write-Host "All Gate 4A SECURITY DEFINER fns have empty search_path."
+
 
 # 4) Public wrappers NOT executable by anon/authenticated/PUBLIC; service_role has EXECUTE.
 $badGrants = Invoke-Psql @"
