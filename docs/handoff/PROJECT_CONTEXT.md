@@ -29,7 +29,9 @@ place from day 1 (workspaces, roles, RLS, audit log).
 2. **Customers** — qualified contacts you're actively working with. ✅ shipped.
 3. **Customer Requests (Talep)** — what a customer is looking for
    (location, budget, features). Schema + seed + app_events ✅ shipped;
-   RPC layer ⏸ paused (artifact ready, see `GATE_STATUS.md`).
+   RPC layer ✅ applied & verified on own-Supabase proof DB (server
+   functions + UI not yet wired; see `GATE_STATUS.md`).
+
 4. **Properties (Gate 4B)** — listings you represent or know about.
 5. **Matching** — surface properties that fit a customer request.
 6. **Customer Memory** — per-customer durable notes / facts / preferences
