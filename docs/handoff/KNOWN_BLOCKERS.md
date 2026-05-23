@@ -60,7 +60,7 @@ now hosts the applied Gate 4A RPC surface.
 
 The new Lovable project will start with a blank chat. Without the
 handoff pack committed in the repo, the new project's agent has no way
-to learn the architecture, gate status, paused artifact, security
+to learn the architecture, gate status, applied artifacts, security
 invariants, or migration order. Do not open the new project before
 `docs/handoff/**` is committed and pushed.
 
