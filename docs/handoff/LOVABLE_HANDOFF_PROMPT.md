@@ -12,14 +12,14 @@ Reading order:
 
 1. `docs/handoff/PROJECT_CONTEXT.md` — what the product is and who it's for.
 2. `docs/handoff/ARCHITECTURE_OVERVIEW.md` — stack, runtime, server-fn boundary.
-3. `docs/handoff/GATE_STATUS.md` — which gates are applied vs paused.
-4. `docs/handoff/CURRENT_STATUS.md` — what works today, what's blocked.
-5. `docs/handoff/KNOWN_BLOCKERS.md` — why we are migrating off Lovable Cloud.
+3. `docs/handoff/GATE_STATUS.md` — which gates are applied.
+4. `docs/handoff/CURRENT_STATUS.md` — what works today, what's still wired-but-unverified.
+5. `docs/handoff/KNOWN_BLOCKERS.md` — historical Cloud blockers and current rules.
 6. `docs/handoff/SECURITY_INVARIANTS.md` — non-negotiable security rules.
 7. `docs/handoff/DATABASE_MIGRATION_ORDER.md` — exact replay order for SQL.
-8. `docs/handoff/SUPABASE_MIGRATION_PLAN.md` — how we get to own-Supabase.
+8. `docs/handoff/SUPABASE_MIGRATION_PLAN.md` — how we got to own-Supabase.
 9. `docs/handoff/TEST_EXPECTATIONS.md` — what "green" means.
-10. `docs/handoff/ROADMAP.md` — what comes after migration.
+10. `docs/handoff/ROADMAP.md` — what comes next.
 
 Also skim:
 - `.lovable/plan.md` — most recent approved plan.
@@ -33,16 +33,19 @@ Hard constraints for your first response:
 - Do NOT edit `src/integrations/supabase/*` files (Cloud/connector
   regenerates them).
 - Do NOT start Gate 4B, Customer Memory, Activities, or properties work.
-- Do NOT apply the Gate 4A RPC consolidated artifact yet.
-- Do NOT emit `customer_request.*` app_events.
+- Do NOT build UI or emit `customer_request.*` app_events until the
+  Gate 4A TypeScript server functions exist and are end-to-end verified.
 
 Reply with:
-1. A short summary of the product, architecture, and current gate status.
-2. A short summary of why Gate 4A RPC is paused.
-3. The exact next step you understand we are about to take, framed as a
-   question for my approval.
+1. A short summary of the product, architecture, and current gate status
+   (Gate 4A RPC is applied & verified on the own-Supabase proof DB).
+2. A short note on the historical reason Gate 4A RPC was previously
+   blocked on the old Lovable Cloud project.
+3. The exact next step you understand we are about to take (Gate 4A
+   server-function wiring), framed as a question for my approval.
 
 Then stop and wait for me.
+
 
 ---
 

@@ -14,8 +14,15 @@
 - **Vocabulary / areas / feature tags (Gate 4-0):** seeded and readable.
 - **Customer Requests schema (Gate 4A):** table + joins + RLS + grants
   + seed (`customer_request_status` vocabulary) + extended
-  `app_events.event_type` CHECK are applied. No write path is callable
-  yet — that's the paused RPC layer.
+  `app_events.event_type` CHECK are applied.
+- **Customer Requests RPC layer (Gate 4A RPC):** ✅ applied and verified
+  green on the own-Supabase proof DB. 13 private mutation cores + 14
+  public wrappers (incl. `server_gate4a_request_default_list`), all
+  SECURITY DEFINER with empty `search_path`, EXECUTE granted to
+  `service_role` only, area weight CHECK 0..100 enforced, 0
+  `customer_request.*` events post-install. No write path is callable
+  from the application yet because the TypeScript server functions on
+  top of these RPCs have not been written.
 
 ## What is wired but unverified end-to-end
 
@@ -24,54 +31,40 @@
 - Cron endpoint `src/routes/api/public/cron/cleanup-temp-uploads.ts`:
   implemented and unit-tested, not yet scheduled.
 
-## What is paused
+## What is no longer paused
 
 - **Gate 4A RPC apply.** Consolidated artifact
-  `/mnt/documents/gate4a_rpc_consolidated.sql`
   (SHA-256 `439cd698ee4479c9a2acf9d19e8c9fc60997c8c4c4a25d52fe354d8483875f81`;
   re-baselined after provenance review — prior unreproducible handoff SHA
   `92b9841015fd940019370b38eb5259fcbfdb278eb472bb1d9dcfeded469185f7` is
   superseded. Surface: **13 private mutation cores + 14 public wrappers,
-  `default_list` is a public read RPC.**)
-  is prepared and reviewed, NOT applied.
-- All downstream work that depends on Gate 4A RPC:
-  - TypeScript server functions for `customer_request.*`.
-  - UI for customer requests.
-  - Emitting `customer_request.*` app_events.
-  - Gate 4B properties.
-  - Customer Memory.
-  - Activities.
-  - Matching.
+  `default_list` is a public read RPC.**) has been applied on the own-
+  Supabase proof DB via `scripts/replay-gate4a-rpc.ps1` and verified by
+  `scripts/check-gate4a-rpc.ps1` and `scripts/check-grants-global.ps1`.
 
-## Why paused
+## Historical context (why Gate 4A RPC was previously paused)
 
-Lovable Cloud managed Supabase does not expose the migration/admin DB
-URL to the agent in this project. The Gate 4A RPC artifact must be
-applied as one script with one outer transaction (no chunking), and
-the available apply paths in this environment either:
-- chunk the script and break the outer transaction, or
-- run as a role without the privileges some `private` schema operations
+The **old Lovable Cloud project** could not apply the Gate 4A RPC
+artifact. Lovable Cloud's managed Supabase did not expose a migration
+DB URL with sufficient privileges, and the available apply paths either:
+- chunked the script and broke the required single outer transaction, or
+- ran as a role without the privileges some `private` schema operations
   require.
 
 The applied-as-one-script requirement is structural, not cosmetic — the
 artifact's invariants (`0057`) assume the helper functions, internal
-implementations, and public wrappers all exist atomically.
+implementations, and public wrappers all become visible atomically. The
+own-Supabase proof migration was undertaken specifically to unblock this
+apply, and it succeeded.
 
 ## Current decision
 
-Proceed with the **own-Supabase proof migration** path described in
-`SUPABASE_MIGRATION_PLAN.md`:
+The **own-Supabase proof migration** is now green through Gate 4A RPC.
+Next step is Gate 4A server-function wiring (TypeScript), then UI, then
+emitting `customer_request.*` app_events. Do **not** start Gate 4B,
+Customer Memory, Activities, or Matching until Gate 4A server functions
+and UI are end-to-end verified.
 
-1. Build this handoff pack (current step).
-2. GitHub sync the codebase.
-3. Create a new Supabase project under the user's account.
-4. Create a new Lovable proof project connected to that own-Supabase via
-   the Supabase integration (NOT Lovable Cloud).
-5. Replay all migrations + apply Gate 4A RPC artifact directly via
-   `psql -f` on the user's own DB URL.
-6. Run the test plan from `TEST_EXPECTATIONS.md`.
-7. Decide whether to continue building on the new project.
+The original Lovable Cloud project remains **untouched and fully
+operational as the fallback** for at least 30 days after any cutover.
 
-The current Lovable Cloud project remains **untouched and fully
-operational as the fallback** throughout proof and for at least 30 days
-after any cutover.

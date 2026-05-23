@@ -11,7 +11,7 @@ Snapshot as of handoff. Update this file when status changes.
 | **Gate 4A schema** | `customer_requests` table, join tables (areas preferred/excluded, features required/excluded), RLS, grants | ✅ Applied |
 | **Gate 4A seed** | `customer_request_status` vocabulary seed | ✅ Applied |
 | **Gate 4A app_events CHECK** | Extended `app_events.event_type` allow-list to include `customer_request.*` events | ✅ Applied |
-| **Gate 4A RPC** | `private._internal_gate4a_request_*` + `public.server_gate4a_request_*` wrappers + grants/invariants + area weight CHECK | ⏸ **PAUSED** — consolidated artifact prepared and verified, **not applied**. See `KNOWN_BLOCKERS.md`. |
+| **Gate 4A RPC** | `private._internal_gate4a_request_*` + `public.server_gate4a_request_*` wrappers + grants/invariants + area weight CHECK | ✅ Applied (own-Supabase proof DB) — 13 private cores, 14 public wrappers, `default_list` present, all SECURITY DEFINER fns have empty `search_path`, no PUBLIC/anon/authenticated EXECUTE on wrappers, weight CHECK 0..100 validated, 0 `customer_request.*` events post-install. |
 | **Gate 4B** | Properties (listings) | ⛔ Not started |
 | **Customer Memory** | Per-customer durable notes / facts | ⛔ Not started |
 | **Activities** | Calls, viewings, follow-ups, tasks | ⛔ Not started |
@@ -19,15 +19,22 @@ Snapshot as of handoff. Update this file when status changes.
 | **Documents** | Generated PDFs | ⛔ Not started |
 | **Plan limits / billing** | SaaS commercialization | ⛔ Not started |
 
-## Paused Gate 4A RPC artifact
+## Gate 4A RPC artifact (applied)
 
-- Path: `/mnt/documents/gate4a_rpc_consolidated.sql`
+- Artifact path on the proof workstation: `.generated/gate4a_rpc_consolidated.sql`
+  (historical handoff path: `/mnt/documents/gate4a_rpc_consolidated.sql`).
 - SHA-256: `439cd698ee4479c9a2acf9d19e8c9fc60997c8c4c4a25d52fe354d8483875f81`
   (re-baselined after provenance review; prior unreproducible handoff SHA
   `92b9841015fd940019370b38eb5259fcbfdb278eb472bb1d9dcfeded469185f7` is
   superseded. Surface composition: **13 private mutation cores + 14 public
   wrappers, with `default_list` as a public read RPC.**)
-- Must be applied as **one script, one outer transaction, no chunking.**
+- Was applied as **one script, one outer transaction, no chunking** via
+  `scripts/replay-gate4a-rpc.ps1` on the own-Supabase proof DB.
+- Historical context: the **old Lovable Cloud project** could NOT apply
+  this artifact (Cloud's apply paths either chunked the script or ran
+  without sufficient privileges for some `private` schema operations).
+  That is why the own-Supabase proof migration path was taken. The Cloud
+  project remains untouched as the fallback.
 - Source files consolidated (apply order preserved):
   `0052_gate4a_rpc_helpers.sql`, `0053_gate4a_rpc_core_create_update.sql`,
   `0054_gate4a_rpc_core_status_visibility_trash_restore.sql`,
@@ -36,14 +43,17 @@ Snapshot as of handoff. Update this file when status changes.
   `0057_gate4a_rpc_grants_and_invariants.sql`,
   `0060_gate4a_area_weight_check.sql`.
 - `0060_gate4a_area_weight_check.sql` is **inside** the consolidated
-  artifact; do NOT apply it as a separate step.
+  artifact; it is NOT applied as a separate step.
 
-## Forbidden until Gate 4A RPC is applied AND verified green
+## Still forbidden until Gate 4A server functions exist and are verified
 
-- Emitting any `customer_request.*` app_event from server functions.
-- Implementing TypeScript server functions that call
-  `server_gate4a_request_*` RPCs.
+Gate 4A RPC is installed at the DB level, but the application surface
+above it is not yet wired. Until the Gate 4A TypeScript server functions
+exist and are end-to-end verified:
 
-- Building UI for customer requests.
-- Starting Gate 4B properties work.
-- Starting Customer Memory or Activities.
+- Do not emit any `customer_request.*` app_event from elsewhere.
+- Do not build UI for customer requests (no callable path yet from the
+  browser).
+- Do not start Gate 4B properties work.
+- Do not start Customer Memory or Activities.
+

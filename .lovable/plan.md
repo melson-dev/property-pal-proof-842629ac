@@ -39,7 +39,7 @@ All under `docs/handoff/` so they survive any code reorg. Created in the current
 | `LOVABLE_HANDOFF_PROMPT.md` | The literal first-message prompt for the new project. Points at every other file in order. States "do not execute, read first." |
 | `PROJECT_CONTEXT.md` | Product purpose (real-estate CRM intended as sellable SaaS), target users, language posture (EN code / TR-capable UI), solo-first then multi-tenant. |
 | `ARCHITECTURE_OVERVIEW.md` | TanStack Start v1 + Cloudflare Workers runtime, Supabase (DB/auth/storage), `createServerFn` as primary backend surface, no edge functions for app logic, owner-private + workspace model, service-role RPC pattern. |
-| `GATE_STATUS.md` | Per-gate status: Gate 1 ✅ applied, Gate 2 ✅ applied, Gate 3 ✅ applied, Gate 4-0 ✅ applied, Gate 4A schema/seed/app_events ✅ applied, **Gate 4A RPC ⏸ PAUSED (artifact ready, not applied)**, Gate 4B not started. |
+| `GATE_STATUS.md` | Per-gate status: Gate 1 ✅ applied, Gate 2 ✅ applied, Gate 3 ✅ applied, Gate 4-0 ✅ applied, Gate 4A schema/seed/app_events ✅ applied, **Gate 4A RPC ✅ applied & verified on own-Supabase proof DB**, Gate 4B not started. |
 | `DATABASE_MIGRATION_ORDER.md` | Exact replay order with file paths (see §6). |
 | `SECURITY_INVARIANTS.md` | RLS-enabled tables, service-role-only RPCs, owner-private rules, append-only `app_events`, immutability triggers, no client DML on `storage_upload_intents` / `rate_limit_counters`, no FK to `auth.users` for audit tables. |
 | `CURRENT_STATUS.md` | What's working in the live UI today (contacts, customers, trash/restore), what's wired but unverified, what's blocked (Gate 4A RPC apply path). |
