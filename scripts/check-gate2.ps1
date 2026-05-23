@@ -66,15 +66,15 @@ select n.nspname, p.proname, pg_get_function_identity_arguments(p.oid) as args
 "@
 
 Run-Check 'No client INSERT/UPDATE/DELETE policies on storage.objects for tenant buckets (expect 0 rows)' @"
-select polname, cmd
+select policyname, cmd
   from pg_policies
  where schemaname = 'storage'
    and tablename  = 'objects'
    and cmd in ('INSERT','UPDATE','DELETE')
    and (
-        polname ilike '%property_photos%'
-     or polname ilike '%generated_documents%'
-     or polname ilike '%temp_uploads%'
+        policyname ilike '%property_photos%'
+     or policyname ilike '%generated_documents%'
+     or policyname ilike '%temp_uploads%'
    );
 "@
 
