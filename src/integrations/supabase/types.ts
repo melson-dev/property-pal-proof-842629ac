@@ -53,6 +53,53 @@ export type Database = {
         }
         Relationships: []
       }
+      areas: {
+        Row: {
+          code: string | null
+          created_at: string
+          deleted_at: string | null
+          deleted_reason: string | null
+          id: string
+          level: Database["public"]["Enums"]["area_level"]
+          name: string
+          parent_id: string | null
+          slug: string
+          updated_at: string
+        }
+        Insert: {
+          code?: string | null
+          created_at?: string
+          deleted_at?: string | null
+          deleted_reason?: string | null
+          id?: string
+          level: Database["public"]["Enums"]["area_level"]
+          name: string
+          parent_id?: string | null
+          slug: string
+          updated_at?: string
+        }
+        Update: {
+          code?: string | null
+          created_at?: string
+          deleted_at?: string | null
+          deleted_reason?: string | null
+          id?: string
+          level?: Database["public"]["Enums"]["area_level"]
+          name?: string
+          parent_id?: string | null
+          slug?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "areas_parent_id_fkey"
+            columns: ["parent_id"]
+            isOneToOne: false
+            referencedRelation: "areas"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       contacts: {
         Row: {
           company_name: string | null
@@ -195,6 +242,39 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      feature_tag: {
+        Row: {
+          category: string
+          created_at: string
+          deprecated_at: string | null
+          id: string
+          label_key: string
+          slug: string
+          sort_order: number
+          updated_at: string
+        }
+        Insert: {
+          category: string
+          created_at?: string
+          deprecated_at?: string | null
+          id?: string
+          label_key: string
+          slug: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          deprecated_at?: string | null
+          id?: string
+          label_key?: string
+          slug?: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Relationships: []
       }
       platform_admin_audit: {
         Row: {
@@ -340,6 +420,39 @@ export type Database = {
           temp_object_key?: string
           validated_at?: string | null
           workspace_id?: string
+        }
+        Relationships: []
+      }
+      vocabulary_terms: {
+        Row: {
+          category: string
+          created_at: string
+          deprecated_at: string | null
+          id: string
+          label_key: string
+          slug: string
+          sort_order: number
+          updated_at: string
+        }
+        Insert: {
+          category: string
+          created_at?: string
+          deprecated_at?: string | null
+          id?: string
+          label_key: string
+          slug: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          deprecated_at?: string | null
+          id?: string
+          label_key?: string
+          slug?: string
+          sort_order?: number
+          updated_at?: string
         }
         Relationships: []
       }
@@ -502,7 +615,9 @@ export type Database = {
       }
     }
     Enums: {
+      area_level: "country" | "province" | "district"
       contact_kind: "person" | "company"
+      currency_code: "TRY" | "USD" | "EUR" | "GBP"
       customer_source:
         | "unknown"
         | "manual"
@@ -523,6 +638,7 @@ export type Database = {
         | "won"
         | "lost"
         | "inactive"
+      op_type: "sale" | "rent"
       platform_admin_audit_action: "granted" | "revoked" | "seeded"
       trash_reason:
         | "user_request"
@@ -530,6 +646,7 @@ export type Database = {
         | "mistake"
         | "not_relevant"
         | "other"
+      visibility: "private" | "workspace"
       workspace_role: "viewer" | "agent" | "admin" | "owner"
     }
     CompositeTypes: {
@@ -658,7 +775,9 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
+      area_level: ["country", "province", "district"],
       contact_kind: ["person", "company"],
+      currency_code: ["TRY", "USD", "EUR", "GBP"],
       customer_source: [
         "unknown",
         "manual",
@@ -681,6 +800,7 @@ export const Constants = {
         "lost",
         "inactive",
       ],
+      op_type: ["sale", "rent"],
       platform_admin_audit_action: ["granted", "revoked", "seeded"],
       trash_reason: [
         "user_request",
@@ -689,6 +809,7 @@ export const Constants = {
         "not_relevant",
         "other",
       ],
+      visibility: ["private", "workspace"],
       workspace_role: ["viewer", "agent", "admin", "owner"],
     },
   },
