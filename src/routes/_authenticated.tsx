@@ -80,6 +80,13 @@ function AuthenticatedLayout() {
           >
             {t('nav.customers')}
           </Link>
+          <Link
+            to="/customer-requests"
+            className="font-medium text-foreground hover:text-primary"
+            activeProps={{ className: 'font-medium text-primary' }}
+          >
+            {t('nav.customer_requests')}
+          </Link>
           <div className="ml-auto">
             <Button variant="ghost" size="sm" onClick={handleSignOut}>
               Sign out
