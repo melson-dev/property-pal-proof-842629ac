@@ -148,13 +148,27 @@ $sql9 = "select grantee, table_name, privilege_type
  order by table_name;"
 Run-Check 'authenticated has SELECT on all Gate 4A tables (expect 10 rows)' $sql9 -ExpectedExactRows 10
 
-# 10) No write/structural/maintenance grants on Gate 4A tables for anon/authenticated/public
-$sql10 = "select grantee, table_name, privilege_type
-  from information_schema.role_table_grants
- where table_schema = 'public'
-   and table_name in $g4aTables
-   and grantee in ('anon','authenticated','public','PUBLIC')
-   and privilege_type in ('INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN');"
+# 10) No write/structural/maintenance grants on Gate 4A tables for anon/authenticated/PUBLIC
+#     Uses pg_class.relacl + aclexplode so PUBLIC (grantee oid 0) and MAINTAIN
+#     are caught (information_schema.role_table_grants misses both).
+$sql10 = "with acl as (
+  select
+    c.relname as table_name,
+    (aclexplode(c.relacl)).grantee       as grantee_oid,
+    (aclexplode(c.relacl)).privilege_type as privilege_type
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+ where n.nspname = 'public'
+   and c.relkind in ('r','p')
+   and c.relname in $g4aTables
+   and c.relacl is not null
+)
+select acl.table_name, coalesce(r.rolname, 'PUBLIC') as grantee, acl.privilege_type
+  from acl
+  left join pg_roles r on r.oid = acl.grantee_oid
+ where (r.rolname in ('anon','authenticated') or acl.grantee_oid = 0)
+   and acl.privilege_type in ('INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN')
+ order by acl.table_name, grantee, acl.privilege_type;"
 Run-Check 'No write/structural/maintenance grants on Gate 4A tables (expect 0 rows)' $sql10 -ExpectedExactRows 0
 
 # 11) anon has zero table grants on Gate 4A tables (deny-by-default)
