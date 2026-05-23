@@ -76,6 +76,37 @@ export const CRM_STRINGS = {
   'error.REASON_REQUIRED': 'Please select a reason.',
   'error.INTERNAL': 'Something went wrong. Please try again.',
   'error.NO_WORKSPACE': 'No workspace available. Ask an admin to add you.',
+
+  // nav (gate 4a)
+  'nav.customer_requests': 'Talepler',
+
+  // customer requests (gate 4a) — Turkish labels
+  'cr.title': 'Talepler',
+  'cr.new': 'Talep Oluştur',
+  'cr.customer': 'Müşteri',
+  'cr.customer.placeholder': 'Müşteri seçin',
+  'cr.op_type': 'İşlem Tipi',
+  'cr.op_type.sale': 'Satılık',
+  'cr.op_type.rent': 'Kiralık',
+  'cr.currency': 'Para Birimi',
+  'cr.budget_max': 'Maksimum Bütçe',
+  'cr.budget_min': 'Minimum Bütçe',
+  'cr.min_sqm': 'Min Brüt m²',
+  'cr.max_sqm': 'Maks Brüt m²',
+  'cr.status': 'Talep Durumu',
+  'cr.status.open': 'Aktif',
+  'cr.status.paused': 'Beklemede',
+  'cr.status.fulfilled': 'Karşılandı',
+  'cr.status.cancelled': 'İptal Edildi',
+  'cr.visibility': 'Görünürlük',
+  'cr.visibility.private': 'Sadece Ben',
+  'cr.visibility.workspace': 'Ekip ile Paylaş',
+  'cr.empty': 'Henüz talep yok.',
+  'cr.created_at': 'Oluşturulma',
+  'cr.budget': 'Bütçe',
+  'cr.sqm': 'Brüt m²',
+  'cr.change_status': 'Durumu değiştir',
+  'cr.change_visibility': 'Görünürlüğü değiştir',
 } as const;
 
 export type CrmKey = keyof typeof CRM_STRINGS;
