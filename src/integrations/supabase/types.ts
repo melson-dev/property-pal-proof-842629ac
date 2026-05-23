@@ -994,6 +994,110 @@ export type Database = {
         Args: { _actor_user_id: string; _customer_id: string; _payload: Json }
         Returns: Json
       }
+      server_gate4a_request_create: {
+        Args: {
+          _actor_user_id: string
+          _budget_max?: number
+          _budget_min?: number
+          _currency_code: Database["public"]["Enums"]["currency_code"]
+          _customer_id: string
+          _max_gross_sqm?: number
+          _min_gross_sqm?: number
+          _op_type: Database["public"]["Enums"]["op_type"]
+          _status_slug?: string
+          _visibility?: Database["public"]["Enums"]["visibility"]
+        }
+        Returns: Json
+      }
+      server_gate4a_request_default_list: {
+        Args: {
+          _actor_user_id: string
+          _limit?: number
+          _offset?: number
+          _workspace_id: string
+        }
+        Returns: Json
+      }
+      server_gate4a_request_restore: {
+        Args: { _actor_user_id: string; _request_id: string }
+        Returns: Json
+      }
+      server_gate4a_request_set_areas: {
+        Args: {
+          _actor_user_id: string
+          _excluded?: Json
+          _preferred?: Json
+          _request_id: string
+        }
+        Returns: Json
+      }
+      server_gate4a_request_set_features: {
+        Args: {
+          _actor_user_id: string
+          _excluded?: Json
+          _request_id: string
+          _required?: Json
+        }
+        Returns: Json
+      }
+      server_gate4a_request_set_status: {
+        Args: {
+          _actor_user_id: string
+          _request_id: string
+          _status_slug: string
+        }
+        Returns: Json
+      }
+      server_gate4a_request_set_visibility: {
+        Args: {
+          _actor_user_id: string
+          _request_id: string
+          _visibility: Database["public"]["Enums"]["visibility"]
+        }
+        Returns: Json
+      }
+      server_gate4a_request_set_vocab_building_age_prefs: {
+        Args: { _actor_user_id: string; _request_id: string; _term_ids?: Json }
+        Returns: Json
+      }
+      server_gate4a_request_set_vocab_floor_prefs: {
+        Args: { _actor_user_id: string; _request_id: string; _term_ids?: Json }
+        Returns: Json
+      }
+      server_gate4a_request_set_vocab_property_types: {
+        Args: { _actor_user_id: string; _request_id: string; _term_ids?: Json }
+        Returns: Json
+      }
+      server_gate4a_request_set_vocab_purposes: {
+        Args: { _actor_user_id: string; _request_id: string; _term_ids?: Json }
+        Returns: Json
+      }
+      server_gate4a_request_set_vocab_room_counts: {
+        Args: { _actor_user_id: string; _request_id: string; _term_ids?: Json }
+        Returns: Json
+      }
+      server_gate4a_request_trash: {
+        Args: {
+          _actor_user_id: string
+          _reason: Database["public"]["Enums"]["trash_reason"]
+          _request_id: string
+        }
+        Returns: Json
+      }
+      server_gate4a_request_update: {
+        Args: {
+          _actor_user_id: string
+          _budget_max?: number
+          _budget_min?: number
+          _clear_fields?: string[]
+          _currency_code?: Database["public"]["Enums"]["currency_code"]
+          _max_gross_sqm?: number
+          _min_gross_sqm?: number
+          _op_type?: Database["public"]["Enums"]["op_type"]
+          _request_id: string
+        }
+        Returns: Json
+      }
     }
     Enums: {
       area_level: "country" | "province" | "district"
