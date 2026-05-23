@@ -64,7 +64,7 @@ where p.prosecdef
   and (
     not exists (
       select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) cfg
-      where cfg ~ '^search_path=(|""""|'''')\$'
+      where cfg ~ '^search_path=(|""""|'''')`$'
     )
     or exists (
       select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) cfg
