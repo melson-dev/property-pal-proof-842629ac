@@ -64,7 +64,7 @@ Write-Host '  OK no RPC wrapper/core/helper definitions in baseline files'
 
 if ([string]::IsNullOrEmpty($env:DB_URL)) {
   Write-Host ''
-  Write-Host 'DB_URL not set — skipping live post-apply checks.'
+  Write-Host 'DB_URL not set - skipping live post-apply checks.'
   Write-Host 'Static checks passed.'
   exit 0
 }
