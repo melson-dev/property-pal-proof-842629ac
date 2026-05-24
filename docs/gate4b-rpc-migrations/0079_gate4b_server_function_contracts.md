@@ -185,6 +185,7 @@ raw code to the server-side audit log only (never to the browser).
 | `not_workspace_member`           | `NOT_WORKSPACE_MEMBER`    | `prop.error.not_workspace_member` | toast      |
 | `workspace_required`             | `WORKSPACE_REQUIRED`      | `prop.error.workspace_required`   | toast      |
 | `title_required`                 | `TITLE_REQUIRED`          | `prop.error.title_required`       | inline (`title`) |
+| `title_too_long`                 | `TITLE_TOO_LONG`          | `prop.error.title_too_long`       | inline (`title`) |
 | `op_type_required`               | `OP_TYPE_REQUIRED`        | `prop.error.op_type_required`     | inline (`op_type`) |
 | `currency_required`              | `CURRENCY_REQUIRED`       | `prop.error.currency_required`    | inline (`currency_code`) |
 | `status_unknown`                 | `STATUS_UNKNOWN`          | `prop.error.status_unknown`       | inline (`status_slug`) |
