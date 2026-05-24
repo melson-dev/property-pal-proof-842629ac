@@ -74,7 +74,7 @@ single SQL artifact.
 
 | #  | File | Kind | Purpose |
 |----|------|------|---------|
-| 10 | `scripts/check-gate4b-baseline.ps1` | Tooling (review-only until SQL lands) | Static parseability + constraint/trigger/index/revoke presence checks against `0070`–`0076`. |
+| 10 | `scripts/check-gate4b-baseline.ps1` | Tooling (review-only until SQL lands) | Static parseability + constraint/trigger/index/revoke presence checks against `0070`–`0076`. Optional `-ExpectNoRpc` switch enforces no RPC wrappers/cores/helpers for baseline-only stage; without the switch, RPC presence is reported as informational only. |
 | 11 | `scripts/check-gate4b-rpc-artifact.ps1` | Tooling | Static check on `0077`: forbidden tokens (`auth.uid()`, `app_events`, `recordEvent`, `jsonb_build_object` inside RPC bodies) absent; `SECURITY DEFINER` and `SET search_path = ''` present on every function; `_actor_user_id` parameter present; `create` has `_workspace_id`. |
 | 12 | `scripts/check-gate4b-rpc.ps1` | Tooling | Runtime smoke vs a staging DB: membership rejection, owner-contact validation, default_list non-leakage, EXECUTE grant matrix. |
 | 13 | `scripts/replay-gate4b-baseline.ps1` | Tooling | Idempotent replay of `0070`–`0076` against a scratch DB. |
@@ -214,7 +214,8 @@ tooling scripts are authored (not yet run):
 - `scripts/check-gate4b-baseline.ps1` — static file/order checks always;
   live post-apply shape checks when `$env:DB_URL` is set (CHECK contents,
   status seed slugs, RLS policies, grants, indexes, triggers, app_events
-  CHECK, stale-verb absence, no RPC wrappers yet).
+  CHECK, stale-verb absence). Optional `-ExpectNoRpc` switch enforces no
+  RPC wrappers/cores/helpers when run before the RPC pack is applied.
 - `scripts/check-gate4b-rpc-artifact.ps1` — SHA-256, size/line count,
   single outer BEGIN/COMMIT, no SAVEPOINT/START TRANSACTION,
   function-inventory (7 wrappers / 7 cores / 10 helpers), SECURITY

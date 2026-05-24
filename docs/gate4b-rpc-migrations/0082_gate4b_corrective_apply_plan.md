@@ -124,7 +124,7 @@ When approval is granted, apply in this order against the proof DB:
 1. `psql ... -v ON_ERROR_STOP=1 -f docs/gate4b-rpc-migrations/0080_gate4b_corrective_update_array_append.sql`
 2. `psql ... -v ON_ERROR_STOP=1 -f docs/gate4b-rpc-migrations/0081_gate4b_corrective_app_events_service_role_grants.sql`
 3. Re-run the existing post-apply checks (no script changes required):
-   - `scripts/check-gate4b-baseline.ps1`
+   - `scripts/check-gate4b-baseline.ps1` (omit `-ExpectNoRpc` because RPC pack is already applied)
    - `scripts/check-gate4b-rpc.ps1`
    - `scripts/check-grants-global.ps1`
 4. Re-run the Gate 4B server-function smoke. The previously failing

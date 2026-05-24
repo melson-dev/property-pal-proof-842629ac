@@ -85,6 +85,14 @@ file. Each test is identified `G4B-B-<area>-<n>`.
 - No new column on any pre-existing table beyond the additions documented above.
 - No change to Gate 4A tables, policies, grants, or RPCs.
 
+> **Checker usage note:** `scripts/check-gate4b-baseline.ps1` accepts an
+> optional `-ExpectNoRpc` switch. Use it immediately after baseline apply
+> and before RPC pack apply to enforce the "no RPC wrappers/cores/helpers"
+> checks. After the RPC pack (0077) and correctives (0081+) are applied,
+> run the same script **without** `-ExpectNoRpc`; RPC presence is then
+> reported as informational and does not fail baseline table/RLS/grant
+> validations.
+
 ---
 
 End of Gate 4B baseline test plan (review only).
