@@ -225,7 +225,7 @@ RPC body.
 
 [Later, separate subgates]
 Gate 4B-photo:    storage bucket policies + commitUpload integration for property photos.
-Gate 4B-features: property_feature_tags join + seed + UI (only if separately approved).
+Gate 4B-features: property_feature_tag join (against the singular `feature_tag` table) + seed + UI (only if separately approved).
 Gate 4B-vocab-seed-2: property_type / room_count / building_age_bucket term seeds (separate review).
 ```
 
