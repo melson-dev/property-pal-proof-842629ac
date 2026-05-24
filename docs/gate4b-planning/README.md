@@ -103,7 +103,7 @@ v4 applies Codex's "approve with changes" verdict on v3:
 **Out of scope for Gate 4B v1 (deferred, v4 locked):**
 
 - Photos / `property-photos` bucket writes → **Gate 4B-photo subgate**.
-- Property features / amenities → deferred; no `property_feature_tags` join in first SQL pack unless explicitly re-scoped with seed + UI handling approval.
+- Property features / amenities → deferred; no `property_feature_tag` join (to the singular `feature_tag` table) in first SQL pack unless explicitly re-scoped with seed + UI handling approval.
 - Seeds for `property_type` / `room_count` / `building_age_bucket` term sets → separate reviewed seed pack after exact Turkish slugs/labels are approved (§4).
 - Sharing / `resource_shares` / share-by-email (Gate 4D).
 - Property ↔ Customer-Request matcher / scoring.
