@@ -211,11 +211,16 @@ $rxAuthUid  = [regex]'(?i)auth\.uid\s*\('
 $rxAppEvIns = [regex]'(?i)insert\s+into\s+public\.app_events'
 $rxCurUser  = [regex]'(?i)public\.current_user_'
 $rxCurMem   = [regex]'(?i)current_user_is_workspace_member'
+# Forbidden text[] append pattern: `_changed := _changed || '<literal>'`.
+# Caused 22P02 malformed array literal during the Gate 4B smoke. Authors
+# MUST use array_append(_changed, '<literal>') instead.
+$rxChangedConcat = [regex]"(?i)_changed\s*:=\s*_changed\s*\|\|\s*'"
 
 $hitsAuthUid  = New-Object System.Collections.ArrayList
 $hitsAppEvIns = New-Object System.Collections.ArrayList
 $hitsCurUser  = New-Object System.Collections.ArrayList
 $hitsCurMem   = New-Object System.Collections.ArrayList
+$hitsChangedConcat = New-Object System.Collections.ArrayList
 
 foreach ($s in $gateSlices) {
   $fqn = "$($s.Schema).$($s.Name)"
