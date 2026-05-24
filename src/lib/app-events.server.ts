@@ -34,7 +34,16 @@ export type EventType =
   | 'customer_request.restored'
   | 'customer_request.areas_set'
   | 'customer_request.features_set'
-  | 'customer_request.vocab_set';
+  | 'customer_request.vocab_set'
+  // Gate 4B — Properties / Mülk. Metadata allow-lists are PII-safe by design.
+  // properties.server.ts sanitizer narrows values to approved enum members
+  // and drops sentinels (no_op, slug_redacted) before recordEventBestEffort.
+  | 'property.created'
+  | 'property.updated'
+  | 'property.status_changed'
+  | 'property.visibility_changed'
+  | 'property.trashed'
+  | 'property.restored';
 
 
 const METADATA_ALLOWLIST: Record<EventType, ReadonlyArray<string>> = {
