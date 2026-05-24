@@ -120,34 +120,86 @@ contacts (Gate 3)                   ┘                                         
 
 ---
 
-## 5. Remaining questions before writing actual SQL
+## 5. Resolved decisions (locked for SQL authoring)
 
-1. **`trash_reason` enum reuse vs Gate-4B-specific enum.** Default
-   proposal: reuse the existing enum used by Gate 3 / 4A trash flows.
-   Confirm before `0073` defines the column / `0077` validates the value.
-2. **`current_user_is_workspace_member` signature stability.** Confirm
-   `0074` and `0077` may rely on the existing public signature
-   `public.current_user_is_workspace_member(uuid) RETURNS boolean`
-   without changes.
-3. **Status default at create time.** Should `create` default
-   `status_term_id` to the `active` term when caller omits it, or
-   require an explicit status from the caller? Default proposal:
-   default to `active` lookup-by-slug inside the RPC.
-4. **`default_list` pagination shape.** Cursor (created_at, id) vs
-   offset+limit. Default proposal: cursor, matching Gate 4A.
-5. **Soft-delete `purge_after` window.** Confirm 30 days mirrors Gate 3
-   / 4A; no Gate-4B-specific override needed.
-6. **Index on `(workspace_id, status_term_id)` vs separate indexes.**
-   Confirm composite index choice before `0073` lands.
+The questions previously listed here are resolved. The SQL pack MUST be
+authored against these decisions; deviations require a new review cycle.
 
-None of the above block writing the SQL pack; they are confirmations
-needed during `0073` / `0077` authoring.
+1. **`trash_reason` enum — REUSE.** Gate 4B reuses the existing
+   `trash_reason` enum already used by Gate 3 / Gate 4A trash flows. No
+   Gate-4B-specific enum is created. `0073` declares
+   `trash_reason public.trash_reason` (nullable) on `properties`;
+   `0077` `trash` RPC validates the value against the existing enum.
+   Revisit only if a real product-level difference appears later
+   (separate gate, separate enum migration).
+
+2. **`current_user_is_workspace_member(uuid)` — STABLE, but verify.**
+   Treat the signature `public.current_user_is_workspace_member(uuid)
+   RETURNS boolean` as stable. Both `0074` (RLS policy) and `0077`
+   (RPC membership check) MUST include a pre-apply existence check
+   (e.g. `pg_proc` lookup by `proname` + argtypes) and raise a typed
+   `gate4b.helper_missing` error if absent. Do not silently fall back
+   to `auth.uid()` comparisons.
+
+3. **Create-RPC default status — `active`.** `server_gate4b_property_create`:
+   - If caller omits `_status_slug` (or passes NULL), the RPC resolves
+     the `vocabulary_terms` row with
+     `category = 'property_status' AND slug = 'active' AND deprecated_at IS NULL`
+     and sets `status_term_id` to that id. If the lookup returns no row
+     (seed `0071` missing/regressed), raise `gate4b.status_default_missing`.
+   - If caller provides `_status_slug`, the RPC validates it against
+     active (`deprecated_at IS NULL`) `property_status` terms and uses
+     the resolved id. Unknown/deprecated slug → `gate4b.status_unknown`.
+   - The RPC never accepts a raw `status_term_id` from the caller in
+     v1; only slug-based.
+
+4. **`default_list` pagination — `limit + offset` (Gate 4A parity).**
+   `server_gate4b_property_default_list` mirrors Gate 4A:
+   - Params: `_limit integer DEFAULT 50`, `_offset integer DEFAULT 0`,
+     with `_limit` clamped server-side (proposed clamp: `1..100`,
+     matching Gate 4A).
+   - Returns: `jsonb` shaped `{ ok, items: [...], next_offset }`.
+   - Predicate matches the §1.1.5 RLS read predicate; `count(*)` is
+     applied AFTER the filter so hidden rows are never counted.
+   - Cursor pagination is explicitly out of scope for Gate 4B v1. If
+     Gate 4A migrates to cursors later, Gate 4B follows in a joint
+     gate; do not diverge unilaterally.
+
+5. **Soft-delete `purge_after` — 30 days.** `properties` reuses the
+   Gate 3 / Gate 4A convention: on trash, `purge_after = now() +
+   interval '30 days'`. No Gate-4B-specific override. The actual purge
+   worker is out of scope for this gate (existing trash-purge
+   infrastructure applies once it is wired to `properties`).
+
+6. **Index set on `public.properties` (proposed; final list lives in
+   `0073`).** All indexes are created with `CREATE INDEX IF NOT EXISTS`
+   to keep `0073` idempotent.
+
+   | # | Index | Definition (proposed) | Query it supports |
+   |---|-------|-----------------------|-------------------|
+   | a | `properties_workspace_active_created_idx` | `(workspace_id, created_at DESC, id DESC) WHERE deleted_at IS NULL` | `default_list` workspace-scoped active listing, default sort newest-first, stable tiebreak on `id`. Primary hot path. |
+   | b | `properties_workspace_status_active_idx`   | `(workspace_id, status_term_id) WHERE deleted_at IS NULL` | Composite required by user decision. Supports status-filtered list (e.g. only `active`/`passive` in a workspace) without scanning trashed rows. |
+   | c | `properties_workspace_owner_active_idx`    | `(workspace_id, owner_user_id) WHERE deleted_at IS NULL` | Supports the RLS read predicate's `owner_user_id = auth.uid()` branch for `visibility = 'private'` rows; also supports "my properties" filters. |
+   | d | `properties_workspace_area_active_idx`     | `(workspace_id, area_id) WHERE deleted_at IS NULL AND area_id IS NOT NULL` | Area-scoped lookups (future area filters); partial because `area_id` is nullable. |
+   | e | `properties_owner_contact_active_idx`      | `(owner_contact_id) WHERE deleted_at IS NULL AND owner_contact_id IS NOT NULL` | Reverse lookup "properties owned by contact X" used by future contact detail views; partial because FK is nullable. |
+   | f | `properties_workspace_trash_idx`           | `(workspace_id, deleted_at)` | Trash views and purge worker; mirrors Gate 3 contacts pattern. |
+   | g | `properties_purge_after_trashed_idx`       | `(purge_after) WHERE deleted_at IS NOT NULL` | Purge worker: cheaply find trashed rows whose `purge_after <= now()`. |
+
+   Explicitly NOT created in `0073`:
+   - GIN / trigram text-search indexes (no property search in Gate 4B v1).
+   - Indexes on `price`, `gross_sqm`, `net_sqm`, `floor` (no range
+     filters in Gate 4B v1; matching engine is a later gate).
+   - Indexes on `visibility` alone (low-cardinality; covered by the
+     RLS-aligned composites above).
+
+   The final index list MUST be reflected verbatim in `0073` and
+   asserted by `0076` (presence + partial-predicate shape).
 
 ---
 
 ## 6. Readiness
 
-This outline is review-only. On approval of §1 and resolution (or
-explicit deferral) of §5, the next step is to author the actual SQL
-files under `docs/gate4b-migrations/` and `docs/gate4b-rpc-migrations/`
-— still review-only, not applied. Stop here.
+This outline is review-only and all §5 decisions are locked. Next step
+is to author the actual SQL files under `docs/gate4b-migrations/` and
+`docs/gate4b-rpc-migrations/` against §1 and §5 — still review-only,
+not applied. Stop here.
