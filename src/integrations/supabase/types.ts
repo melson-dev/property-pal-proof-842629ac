@@ -732,6 +732,139 @@ export type Database = {
         }
         Relationships: []
       }
+      properties: {
+        Row: {
+          address_text: string | null
+          area_id: string | null
+          building_age_term_id: string | null
+          created_at: string
+          created_by: string
+          currency_code: Database["public"]["Enums"]["currency_code"]
+          deleted_at: string | null
+          deleted_by: string | null
+          floor: number | null
+          floor_label: string | null
+          gross_sqm: number | null
+          id: string
+          net_sqm: number | null
+          op_type: Database["public"]["Enums"]["op_type"]
+          owner_contact_id: string | null
+          owner_user_id: string
+          price: number | null
+          property_type_term_id: string | null
+          purge_after: string | null
+          room_count_term_id: string | null
+          status_term_id: string
+          title: string
+          total_floors: number | null
+          updated_at: string
+          updated_by: string
+          visibility: Database["public"]["Enums"]["visibility"]
+          workspace_id: string
+        }
+        Insert: {
+          address_text?: string | null
+          area_id?: string | null
+          building_age_term_id?: string | null
+          created_at?: string
+          created_by: string
+          currency_code?: Database["public"]["Enums"]["currency_code"]
+          deleted_at?: string | null
+          deleted_by?: string | null
+          floor?: number | null
+          floor_label?: string | null
+          gross_sqm?: number | null
+          id?: string
+          net_sqm?: number | null
+          op_type: Database["public"]["Enums"]["op_type"]
+          owner_contact_id?: string | null
+          owner_user_id: string
+          price?: number | null
+          property_type_term_id?: string | null
+          purge_after?: string | null
+          room_count_term_id?: string | null
+          status_term_id: string
+          title: string
+          total_floors?: number | null
+          updated_at?: string
+          updated_by: string
+          visibility?: Database["public"]["Enums"]["visibility"]
+          workspace_id: string
+        }
+        Update: {
+          address_text?: string | null
+          area_id?: string | null
+          building_age_term_id?: string | null
+          created_at?: string
+          created_by?: string
+          currency_code?: Database["public"]["Enums"]["currency_code"]
+          deleted_at?: string | null
+          deleted_by?: string | null
+          floor?: number | null
+          floor_label?: string | null
+          gross_sqm?: number | null
+          id?: string
+          net_sqm?: number | null
+          op_type?: Database["public"]["Enums"]["op_type"]
+          owner_contact_id?: string | null
+          owner_user_id?: string
+          price?: number | null
+          property_type_term_id?: string | null
+          purge_after?: string | null
+          room_count_term_id?: string | null
+          status_term_id?: string
+          title?: string
+          total_floors?: number | null
+          updated_at?: string
+          updated_by?: string
+          visibility?: Database["public"]["Enums"]["visibility"]
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "properties_area_fk"
+            columns: ["area_id"]
+            isOneToOne: false
+            referencedRelation: "areas"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "properties_building_age_term_fk"
+            columns: ["building_age_term_id"]
+            isOneToOne: false
+            referencedRelation: "vocabulary_terms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "properties_owner_contact_fk"
+            columns: ["owner_contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "properties_property_type_term_fk"
+            columns: ["property_type_term_id"]
+            isOneToOne: false
+            referencedRelation: "vocabulary_terms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "properties_room_count_term_fk"
+            columns: ["room_count_term_id"]
+            isOneToOne: false
+            referencedRelation: "vocabulary_terms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "properties_status_term_fk"
+            columns: ["status_term_id"]
+            isOneToOne: false
+            referencedRelation: "vocabulary_terms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       rate_limit_counters: {
         Row: {
           count: number
@@ -1095,6 +1228,90 @@ export type Database = {
           _min_gross_sqm?: number
           _op_type?: Database["public"]["Enums"]["op_type"]
           _request_id: string
+        }
+        Returns: Json
+      }
+      server_gate4b_property_create: {
+        Args: {
+          _actor_user_id: string
+          _address_text?: string
+          _area_id?: string
+          _building_age_term_id?: string
+          _currency_code?: Database["public"]["Enums"]["currency_code"]
+          _floor?: number
+          _floor_label?: string
+          _gross_sqm?: number
+          _net_sqm?: number
+          _op_type: Database["public"]["Enums"]["op_type"]
+          _owner_contact_id?: string
+          _price?: number
+          _property_type_term_id?: string
+          _room_count_term_id?: string
+          _status_slug?: string
+          _title: string
+          _total_floors?: number
+          _visibility?: Database["public"]["Enums"]["visibility"]
+          _workspace_id: string
+        }
+        Returns: Json
+      }
+      server_gate4b_property_default_list: {
+        Args: {
+          _actor_user_id: string
+          _limit?: number
+          _offset?: number
+          _workspace_id: string
+        }
+        Returns: Json
+      }
+      server_gate4b_property_restore: {
+        Args: { _actor_user_id: string; _property_id: string }
+        Returns: Json
+      }
+      server_gate4b_property_set_status: {
+        Args: {
+          _actor_user_id: string
+          _property_id: string
+          _status_slug: string
+        }
+        Returns: Json
+      }
+      server_gate4b_property_set_visibility: {
+        Args: {
+          _actor_user_id: string
+          _property_id: string
+          _visibility: Database["public"]["Enums"]["visibility"]
+        }
+        Returns: Json
+      }
+      server_gate4b_property_trash: {
+        Args: {
+          _actor_user_id: string
+          _property_id: string
+          _reason: Database["public"]["Enums"]["trash_reason"]
+        }
+        Returns: Json
+      }
+      server_gate4b_property_update: {
+        Args: {
+          _actor_user_id: string
+          _address_text?: string
+          _area_id?: string
+          _building_age_term_id?: string
+          _clear_fields?: string[]
+          _currency_code?: Database["public"]["Enums"]["currency_code"]
+          _floor?: number
+          _floor_label?: string
+          _gross_sqm?: number
+          _net_sqm?: number
+          _op_type?: Database["public"]["Enums"]["op_type"]
+          _owner_contact_id?: string
+          _price?: number
+          _property_id: string
+          _property_type_term_id?: string
+          _room_count_term_id?: string
+          _title?: string
+          _total_floors?: number
         }
         Returns: Json
       }
