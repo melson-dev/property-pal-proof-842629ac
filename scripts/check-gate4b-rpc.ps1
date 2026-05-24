@@ -169,12 +169,15 @@ where grantee in ('PUBLIC','anon','authenticated')
 if ($privLeak) { Write-Error "Private Gate 4B fns leak grants to client roles:`n$privLeak"; exit 4 }
 Write-Host 'OK: private cores/helpers ungranted to client roles.'
 
-# 7) Forbidden tokens in function bodies (auth.uid, current_user_, app_events insert)
+# 7) Forbidden tokens in function bodies (auth.uid, current_user_, app_events insert,
+#    unqualified current_user_is_workspace_member)
 $badBody = Invoke-Psql @"
 select n.nspname || '.' || p.proname || ': ' ||
        case when p.prosrc ~* 'auth\.uid\s*\(' then 'auth.uid '
             else '' end ||
        case when p.prosrc ~* 'public\.current_user_' then 'current_user_helper '
+            else '' end ||
+       case when p.prosrc ~* '(^|[^._a-zA-Z0-9])current_user_is_workspace_member\s*\(' then 'unqualified_current_user_is_workspace_member '
             else '' end ||
        case when p.prosrc ~* 'insert\s+into\s+public\.app_events' then 'app_events_insert ' else '' end
 from pg_proc p
@@ -186,11 +189,12 @@ where (
 and (
   p.prosrc ~* 'auth\.uid\s*\('
   or p.prosrc ~* 'public\.current_user_'
+  or p.prosrc ~* '(^|[^._a-zA-Z0-9])current_user_is_workspace_member\s*\('
   or p.prosrc ~* 'insert\s+into\s+public\.app_events'
 )
 "@
 if ($badBody) { Write-Error "Forbidden tokens in RPC bodies:`n$badBody"; exit 5 }
-Write-Host 'OK: no auth.uid(), no current_user_* helper, no app_events INSERTs in RPC bodies.'
+Write-Host 'OK: no auth.uid(), no current_user_* helper (qualified or unqualified), no app_events INSERTs in RPC bodies.'
 
 # 8) default_list exists; create declares _workspace_id
 $hasList = [int](Invoke-Psql @"

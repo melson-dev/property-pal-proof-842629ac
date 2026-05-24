@@ -201,24 +201,50 @@ if ($definerCount -ne $expectedDefiner) {
 Write-Host ("OK: per-function SECURITY DEFINER and search_path validated ({0} definer, {1} non-definer)." -f $definerCount, ($gateSlices.Count - $definerCount))
 
 # ---- Forbidden tokens inside RPC bodies ----
-# Scope: code outside the §E invariants DO-block, which legitimately MENTIONS
-# the forbidden tokens as patterns it scans for.
-$invIdx = $code.IndexOf('§E')
-if ($invIdx -lt 0) { $invIdx = $code.IndexOf('Invariants') }
-$body = if ($invIdx -gt 0) { $code.Substring(0, $invIdx) } else { $code }
+# Scope: ONLY the captured Gate 4B function slices ($gateSlices). The
+# pre-invariant SQL region also contains the install-time preflight DO
+# block that legitimately references public.current_user_is_workspace_member
+# as a dependency assertion (to_regprocedure + RAISE EXCEPTION). Those are
+# not RPC bodies and must not be flagged. Comments inside slices were
+# already stripped when slice lines were captured.
+$rxAuthUid  = [regex]'(?i)auth\.uid\s*\('
+$rxAppEvIns = [regex]'(?i)insert\s+into\s+public\.app_events'
+$rxCurUser  = [regex]'(?i)public\.current_user_'
+$rxCurMem   = [regex]'(?i)current_user_is_workspace_member'
 
-$authUid  = ([regex]::Matches($body, '(?i)auth\.uid\s*\(')).Count
-$appEvIns = ([regex]::Matches($body, '(?is)insert\s+into\s+public\.app_events')).Count
-$curUser  = ([regex]::Matches($body, '(?i)public\.current_user_')).Count
-$curMem   = ([regex]::Matches($body, '(?i)current_user_is_workspace_member')).Count
-Write-Host "auth.uid() in RPC bodies: $authUid (expect 0)"
-Write-Host "insert into public.app_events in RPC bodies: $appEvIns (expect 0)"
-Write-Host "public.current_user_* in RPC bodies: $curUser (expect 0)"
-Write-Host "current_user_is_workspace_member in RPC bodies: $curMem (expect 0)"
-if ($authUid -ne 0) { Write-Error 'FAIL: auth.uid() must not appear in RPC bodies.'; exit 5 }
-if ($appEvIns -ne 0) { Write-Error 'FAIL: RPC must not insert into public.app_events.'; exit 5 }
-if ($curUser -ne 0) { Write-Error 'FAIL: RPC bodies must not call public.current_user_* helpers; pass _actor_user_id instead.'; exit 5 }
-if ($curMem -ne 0) { Write-Error 'FAIL: RPC bodies must not call current_user_is_workspace_member; use private._internal_is_workspace_member with explicit args.'; exit 5 }
+$hitsAuthUid  = New-Object System.Collections.ArrayList
+$hitsAppEvIns = New-Object System.Collections.ArrayList
+$hitsCurUser  = New-Object System.Collections.ArrayList
+$hitsCurMem   = New-Object System.Collections.ArrayList
+
+foreach ($s in $gateSlices) {
+  $fqn = "$($s.Schema).$($s.Name)"
+  $sawAuthUid = $false; $sawAppEv = $false; $sawCurUser = $false; $sawCurMem = $false
+  foreach ($ln in $s.Lines) {
+    if (-not $sawAuthUid -and $rxAuthUid.IsMatch($ln))  { [void]$hitsAuthUid.Add($fqn);  $sawAuthUid = $true }
+    if (-not $sawAppEv   -and $rxAppEvIns.IsMatch($ln)) { [void]$hitsAppEvIns.Add($fqn); $sawAppEv   = $true }
+    if (-not $sawCurUser -and $rxCurUser.IsMatch($ln))  { [void]$hitsCurUser.Add($fqn);  $sawCurUser = $true }
+    if (-not $sawCurMem  -and $rxCurMem.IsMatch($ln))   { [void]$hitsCurMem.Add($fqn);   $sawCurMem  = $true }
+    if ($sawAuthUid -and $sawAppEv -and $sawCurUser -and $sawCurMem) { break }
+  }
+}
+
+Write-Host ("auth.uid() in Gate 4B slices: {0} (expect 0)" -f $hitsAuthUid.Count)
+Write-Host ("insert into public.app_events in Gate 4B slices: {0} (expect 0)" -f $hitsAppEvIns.Count)
+Write-Host ("public.current_user_* in Gate 4B slices: {0} (expect 0)" -f $hitsCurUser.Count)
+Write-Host ("current_user_is_workspace_member in Gate 4B slices: {0} (expect 0)" -f $hitsCurMem.Count)
+if ($hitsAuthUid.Count -ne 0) {
+  Write-Error ('FAIL: auth.uid() in: ' + ($hitsAuthUid -join ', ')); exit 5
+}
+if ($hitsAppEvIns.Count -ne 0) {
+  Write-Error ('FAIL: insert into public.app_events in: ' + ($hitsAppEvIns -join ', ')); exit 5
+}
+if ($hitsCurUser.Count -ne 0) {
+  Write-Error ('FAIL: public.current_user_* used in: ' + ($hitsCurUser -join ', ') + '. Pass _actor_user_id instead.'); exit 5
+}
+if ($hitsCurMem.Count -ne 0) {
+  Write-Error ('FAIL: current_user_is_workspace_member used in: ' + ($hitsCurMem -join ', ') + '. Use private._internal_is_workspace_member with explicit args.'); exit 5
+}
 
 # ---- Grant posture (text-level) ----
 # Every wrapper must have a REVOKE ... FROM PUBLIC, anon, authenticated AND
