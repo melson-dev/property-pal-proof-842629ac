@@ -203,3 +203,28 @@ This outline is review-only and all §5 decisions are locked. Next step
 is to author the actual SQL files under `docs/gate4b-migrations/` and
 `docs/gate4b-rpc-migrations/` against §1 and §5 — still review-only,
 not applied. Stop here.
+
+---
+
+## 7. Apply blockers (post-authoring)
+
+Gate 4B SQL files (`0070`–`0077`) are authored review-only. Apply remains
+**blocked** until the Gate 4B tooling scripts ship:
+
+- `scripts/check-gate4b-baseline.ps1` — verifies `0070`–`0075` post-apply
+  shape (CHECK contents, seed rows, RLS policies, grants).
+- `scripts/check-gate4b-rpc-artifact.ps1` — file-hash + signature
+  inventory for the consolidated `0077` artifact.
+- `scripts/check-gate4b-rpc.ps1` — live catalog check (wrapper /
+  core / helper presence, search_path, security_definer, grants).
+- `scripts/replay-gate4b-baseline.ps1` — idempotent replay of the
+  baseline pack against a scratch DB.
+- `scripts/replay-gate4b-rpc.ps1` — idempotent replay of the RPC pack
+  as one atomic transaction.
+- `scripts/check-grants-global.ps1` extension or per-gate audit run to
+  cover the new `public.server_gate4b_*` surface area.
+
+The scripts mirror the Gate 4A tooling (`scripts/check-gate4a-*.ps1`,
+`scripts/replay-gate4a-*.ps1`). Authoring them is the next gate of
+work; they are not in this patch's scope. No `supabase/migrations/`
+copy and no `psql` apply may run before all six scripts exist and pass.
