@@ -1,7 +1,9 @@
-# Gate 4B — Properties / Portföyler (REVIEW ONLY, v4)
+# Gate 4B — Properties / Portföyler
 
-**Status:** REVIEW ONLY. No SQL. No migrations. No RPCs. No server functions. No UI. No `app_events` CHECK changes. No grants. No seed.
-**Do NOT start implementation** until Codex sign-off on this v4 plan.
+**Status:** Baseline applied and verified. RPC pack applied and verified.
+DB/RPC foundation is green. No TypeScript server functions yet. No UI yet.
+**Next step:** Gate 4B TypeScript server function planning/implementation per
+`docs/gate4b-rpc-migrations/0079_gate4b_server_function_contracts.md`.
 
 v4 applies Codex's "approve with changes" verdict on v3:
 

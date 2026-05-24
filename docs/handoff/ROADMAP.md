@@ -11,13 +11,19 @@
 6. ✅ Gate 4A RPC consolidated artifact applied via `psql -f`
    (one script, one outer transaction) and verified green by
    `scripts/check-gate4a-rpc.ps1` + `scripts/check-grants-global.ps1`.
+7. ✅ Gate 4B baseline migrations (`0070`–`0074`, `0076`) applied.
+8. ✅ Gate 4B RPC consolidated artifact (`0075`) applied via `psql -f`
+   (one script, one outer transaction) and verified green by
+   `scripts/check-gate4b-rpc.ps1` + `scripts/check-grants-global.ps1`.
 
 ## Immediate (do next)
 
-7. ⏭ Gate 4A server functions + UI smoke + first
-   `customer_request.*` app_events (see "Next" below).
-8. ⏭ Run remaining items in `TEST_EXPECTATIONS.md` end-to-end.
-9. ⏭ Cutover decision: continue on the new project or refine.
+9. ⏭ Gate 4B TypeScript server function planning/implementation per
+   `docs/gate4b-rpc-migrations/0079_gate4b_server_function_contracts.md`.
+10. ⏭ Gate 4B UI — property create / list / status / trash / restore.
+11. ⏭ Emit `property.*` app_events from the server functions.
+12. ⏭ Run remaining items in `TEST_EXPECTATIONS.md` end-to-end.
+13. ⏭ Cutover decision: continue on the new project or refine.
 
 ## Next
 

@@ -23,6 +23,16 @@
   `customer_request.*` events post-install. No write path is callable
   from the application yet because the TypeScript server functions on
   top of these RPCs have not been written.
+- **Properties schema (Gate 4B):** `properties` table + indexes +
+  triggers + vocab-category CHECK triggers + data CHECKs + RLS + grants
+  applied.
+- **Properties RPC layer (Gate 4B RPC):** ✅ applied and verified green
+  on the own-Supabase proof DB. 7 private mutation cores + 7 public
+  wrappers (incl. `server_gate4b_property_default_list`), all SECURITY
+  DEFINER with empty `search_path`, EXECUTE granted to `service_role`
+  only, 0 forbidden-token leaks post-install. No write path is callable
+  from the application yet because the TypeScript server functions on
+  top of these RPCs have not been written.
 
 ## What is wired but unverified end-to-end
 
@@ -59,11 +69,15 @@ apply, and it succeeded.
 
 ## Current decision
 
-The **own-Supabase proof migration** is now green through Gate 4A RPC.
-Next step is Gate 4A server-function wiring (TypeScript), then UI, then
-emitting `customer_request.*` app_events. Do **not** start Gate 4B,
-Customer Memory, Activities, or Matching until Gate 4A server functions
-and UI are end-to-end verified.
+The **own-Supabase proof migration** is now green through Gate 4B RPC.
+Gate 4A baseline, RPC, and UI are functionally stable. Gate 4B baseline
+and RPC are applied and verified. Next step is **Gate 4B TypeScript
+server function planning/implementation**, following
+`docs/gate4b-rpc-migrations/0079_gate4b_server_function_contracts.md`.
+No Gate 4B UI work should start until the server-function contracts are
+written and reviewed. Do **not** start Customer Memory, Activities,
+Matching, photos, or AI features until Gate 4B server functions and UI
+are end-to-end verified.
 
 The original Lovable Cloud project remains **untouched and fully
 operational as the fallback** for at least 30 days after any cutover.

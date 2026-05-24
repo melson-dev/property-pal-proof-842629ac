@@ -13,7 +13,9 @@ Snapshot as of handoff. Update this file when status changes.
 | **Gate 4A app_events CHECK** | Extended `app_events.event_type` allow-list to include `customer_request.*` events | ✅ Applied |
 | **Gate 4A RPC** | `private._internal_gate4a_request_*` + `public.server_gate4a_request_*` wrappers + grants/invariants + area weight CHECK | ✅ Applied (own-Supabase proof DB) — 13 private cores, 14 public wrappers, `default_list` present, all SECURITY DEFINER fns have empty `search_path`, no PUBLIC/anon/authenticated EXECUTE on wrappers, weight CHECK 0..100 validated, 0 `customer_request.*` events post-install. |
 | **Gate 4A UI (MVP)** | Customer Request create / list / status quick action, inline budget+sqm validation, visibility hidden + always `private` | ✅ Functionally stable — advanced criteria UI and detail page deferred. |
-| **Gate 4B** | Properties (listings) | 📝 Review-only plan at `docs/gate4b-planning/README.md`. Not started. |
+| **Gate 4B schema** | `properties` table + indexes + triggers + vocab-category CHECK + data CHECKs + RLS + grants | ✅ Applied |
+| **Gate 4B RPC** | `private._internal_gate4b_property_*` + `public.server_gate4b_property_*` wrappers + grants/invariants | ✅ Applied (own-Supabase proof DB) — 7 private cores, 7 public wrappers, `default_list` present, all SECURITY DEFINER fns have empty `search_path`, no PUBLIC/anon/authenticated EXECUTE on wrappers, 0 forbidden-token leaks post-install. |
+| **Gate 4B UI / TS** | Property create / list / status / trash / restore | ⛔ Not started. Next: TypeScript server-function planning per `docs/gate4b-rpc-migrations/0079_gate4b_server_function_contracts.md`. |
 | **Customer Memory** | Per-customer durable notes / facts | ⛔ Not started |
 | **Activities** | Calls, viewings, follow-ups, tasks | ⛔ Not started |
 | **Matching** | Property ↔ customer request matching | ⛔ Not started |
