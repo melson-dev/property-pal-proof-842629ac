@@ -241,6 +241,34 @@ BEGIN
 END;
 $$;
 
+-- Validate optional area_id: must exist and not be soft-deleted. NULL is OK.
+-- Raises gate4b.area_unknown when the id doesn't resolve, and
+-- gate4b.area_inactive when the row exists but was soft-deleted.
+CREATE OR REPLACE FUNCTION private._gate4b_assert_area_active(_area_id uuid)
+  RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path = ''
+AS $$
+DECLARE _deleted timestamptz; _found boolean;
+BEGIN
+  IF _area_id IS NULL THEN
+    RETURN;
+  END IF;
+  SELECT true, a.deleted_at
+    INTO _found, _deleted
+    FROM public.areas a
+   WHERE a.id = _area_id
+   LIMIT 1;
+  IF NOT COALESCE(_found, false) THEN
+    PERFORM private._gate4b_raise('area_unknown');
+  END IF;
+  IF _deleted IS NOT NULL THEN
+    PERFORM private._gate4b_raise('area_inactive');
+  END IF;
+END;
+$$;
+
 -- Explicit revokes for every helper.
 REVOKE ALL ON FUNCTION private._gate4b_raise(text)                                          FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION private._gate4b_assert_workspace_member(uuid, uuid)                  FROM PUBLIC, anon, authenticated;
@@ -251,6 +279,7 @@ REVOKE ALL ON FUNCTION private._gate4b_status_slug_for(uuid)                    
 REVOKE ALL ON FUNCTION private._gate4b_safe_status_slug(text)                                FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION private._gate4b_assert_owner_contact(uuid, uuid)                      FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION private._gate4b_validate_data(numeric, numeric, numeric, int, int, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION private._gate4b_assert_area_active(uuid)                              FROM PUBLIC, anon, authenticated;
 
 -- ===========================================================================
 -- §B. Core RPCs (private) — return DTOs only, no app_events writes.
