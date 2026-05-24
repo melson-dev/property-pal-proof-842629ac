@@ -209,21 +209,21 @@ DO $invariants$
 DECLARE
   _src text;
 BEGIN
+  -- OID-based lookup via to_regprocedure avoids false-failing on enum type
+  -- display differences (e.g. `op_type` vs `public.op_type`) that
+  -- pg_get_function_identity_arguments() may produce depending on
+  -- search_path and PG version. to_regprocedure() resolves the exact
+  -- function by signature regardless of how PG would render it back as text.
   SELECT pg_get_functiondef(p.oid) INTO _src
     FROM pg_proc p
-    JOIN pg_namespace n ON n.oid = p.pronamespace
-   WHERE n.nspname = 'private'
-     AND p.proname = '_internal_gate4b_property_update'
-     AND pg_get_function_identity_arguments(p.oid) =
-         '_actor_user_id uuid, _property_id uuid, _title text, _op_type public.op_type, '
-         || '_currency_code public.currency_code, _price numeric, '
-         || '_property_type_term_id uuid, _room_count_term_id uuid, '
-         || '_building_age_term_id uuid, _area_id uuid, _address_text text, '
-         || '_gross_sqm numeric, _net_sqm numeric, _floor integer, '
-         || '_floor_label text, _total_floors integer, '
-         || '_owner_contact_id uuid, _clear_fields text[]';
+   WHERE p.oid = to_regprocedure(
+     'private._internal_gate4b_property_update('
+     || 'uuid, uuid, text, public.op_type, public.currency_code, numeric, '
+     || 'uuid, uuid, uuid, uuid, text, numeric, numeric, int, text, int, '
+     || 'uuid, text[])'
+   );
   IF _src IS NULL THEN
-    RAISE EXCEPTION 'corrective 0080 invariants: replaced function not found with expected signature';
+    RAISE EXCEPTION 'corrective 0080 invariants: replaced function not found with expected 18-arg signature';
   END IF;
   IF _src LIKE '%_changed := _changed || ''%' THEN
     RAISE EXCEPTION 'corrective 0080 invariants: function body still contains forbidden `_changed := _changed || ''<lit>''` pattern';

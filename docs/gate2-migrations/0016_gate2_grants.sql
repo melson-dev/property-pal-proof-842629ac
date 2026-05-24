@@ -7,6 +7,12 @@
 REVOKE ALL ON TABLE public.app_events
   FROM anon, authenticated, PUBLIC;
 
+-- Explicit service_role revokes so the baseline self-heals from any prior
+-- manual experiments that may have granted broader privileges. Posture:
+-- service_role gets INSERT only (no SELECT/UPDATE/DELETE).
+REVOKE SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN
+  ON TABLE public.app_events FROM service_role;
+
 GRANT SELECT ON TABLE public.app_events
   TO authenticated;
 
@@ -17,6 +23,9 @@ GRANT INSERT ON TABLE public.app_events
 
 REVOKE ALL ON SEQUENCE public.app_events_id_seq
   FROM anon, authenticated, PUBLIC;
+
+REVOKE SELECT, UPDATE
+  ON SEQUENCE public.app_events_id_seq FROM service_role;
 
 GRANT USAGE ON SEQUENCE public.app_events_id_seq
   TO service_role;
