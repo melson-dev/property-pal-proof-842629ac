@@ -255,23 +255,35 @@ $sql15 = "select trigger_name from information_schema.triggers
  group by trigger_name order by trigger_name;"
 Run-Check 'Expected properties triggers exist (3)' $sql15 -ExpectedExactRows 3
 
-# 16) No Gate 4B RPC wrappers yet (RPC pack is a separate apply)
+# 16) Gate 4B RPC wrappers presence
 $sql16 = "select p.proname from pg_proc p
   join pg_namespace n on n.oid=p.pronamespace
  where n.nspname='public' and p.proname like 'server_gate4b_%';"
-Run-Check 'No Gate 4B RPC wrappers present yet (baseline only)' $sql16 -ExpectedExactRows 0
+if ($ExpectNoRpc) {
+  Run-Check 'No Gate 4B RPC wrappers present (baseline only)' $sql16 -ExpectedExactRows 0
+} else {
+  Run-Info 'Gate 4B RPC wrappers presence' $sql16
+}
 
-# 17) No Gate 4B private cores present yet
+# 17) Gate 4B private cores presence
 $sql17 = "select p.proname from pg_proc p
   join pg_namespace n on n.oid=p.pronamespace
- where n.nspname='private' and p.proname like '\_internal\_gate4b\_%' escape '\';"
-Run-Check 'No Gate 4B private cores present yet (baseline only)' $sql17 -ExpectedExactRows 0
+ where n.nspname='private' and p.proname like '\\_internal\\_gate4b\\_%' escape '\\';"
+if ($ExpectNoRpc) {
+  Run-Check 'No Gate 4B private cores present (baseline only)' $sql17 -ExpectedExactRows 0
+} else {
+  Run-Info 'Gate 4B private cores presence' $sql17
+}
 
-# 18) No Gate 4B private helpers present yet
+# 18) Gate 4B private helpers presence
 $sql18 = "select p.proname from pg_proc p
   join pg_namespace n on n.oid=p.pronamespace
- where n.nspname='private' and p.proname like '\_gate4b\_%' escape '\';"
-Run-Check 'No Gate 4B private helpers present yet (baseline only)' $sql18 -ExpectedExactRows 0
+ where n.nspname='private' and p.proname like '\\_gate4b\\_%' escape '\\';"
+if ($ExpectNoRpc) {
+  Run-Check 'No Gate 4B private helpers present (baseline only)' $sql18 -ExpectedExactRows 0
+} else {
+  Run-Info 'Gate 4B private helpers presence' $sql18
+}
 
 Write-Host ''
 Write-Host 'Gate 4B baseline verification completed successfully.'
