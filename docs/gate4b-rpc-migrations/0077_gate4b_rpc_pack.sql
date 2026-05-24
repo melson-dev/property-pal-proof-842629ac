@@ -319,11 +319,14 @@ BEGIN
   IF _workspace_id  IS NULL THEN PERFORM private._gate4b_raise('workspace_required');   END IF;
   IF _title         IS NULL OR length(btrim(_title)) = 0
                             THEN PERFORM private._gate4b_raise('title_required');       END IF;
+  IF length(btrim(_title)) > 200
+                            THEN PERFORM private._gate4b_raise('title_too_long');       END IF;
   IF _op_type       IS NULL THEN PERFORM private._gate4b_raise('op_type_required');     END IF;
   IF _currency_code IS NULL THEN PERFORM private._gate4b_raise('currency_required');    END IF;
 
   PERFORM private._gate4b_assert_workspace_member(_actor_user_id, _workspace_id);
   PERFORM private._gate4b_assert_owner_contact(_workspace_id, _owner_contact_id);
+  PERFORM private._gate4b_assert_area_active(_area_id);
   PERFORM private._gate4b_validate_data(_price, _gross_sqm, _net_sqm, _floor, _total_floors, _floor_label);
 
   IF _status_slug IS NULL THEN
