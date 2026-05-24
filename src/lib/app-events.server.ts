@@ -77,6 +77,15 @@ const METADATA_ALLOWLIST: Record<EventType, ReadonlyArray<string>> = {
   'customer_request.areas_set': ['preferred_count', 'excluded_count'],
   'customer_request.features_set': ['required_count', 'excluded_count'],
   'customer_request.vocab_set': ['category', 'count'],
+  // Gate 4B — properties. Sanitizer in properties.server.ts narrows
+  // values to enums and drops sentinels (no_op, slug_redacted) before
+  // this second-layer key filter runs.
+  'property.created': [],
+  'property.updated': ['changed_fields'],
+  'property.status_changed': ['from_slug', 'to_slug'],
+  'property.visibility_changed': ['from', 'to'],
+  'property.trashed': ['reason'],
+  'property.restored': [],
 };
 
 
