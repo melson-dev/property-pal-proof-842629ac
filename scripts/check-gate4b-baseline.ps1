@@ -6,6 +6,15 @@
 # Phase 2 (only when $env:DB_URL is set): read-only live DB checks.
 #
 # Never prints $env:DB_URL. Does NOT mutate the DB.
+#
+# Usage:
+#   After baseline-only apply (before RPC pack):  .\check-gate4b-baseline.ps1 -ExpectNoRpc
+#   After RPC pack / correctives already applied: .\check-gate4b-baseline.ps1
+
+[CmdletBinding()]
+param(
+  [switch]$ExpectNoRpc
+)
 
 $ErrorActionPreference = 'Stop'
 
