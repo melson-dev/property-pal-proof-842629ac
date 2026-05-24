@@ -9,6 +9,16 @@
 revoke all on public.app_events from anon, authenticated;
 grant select on public.app_events to authenticated;
 
+-- service_role writes audit rows via recordEventBestEffort / recordEventStrict
+-- in src/lib/app-events.server.ts. It needs INSERT on the table and USAGE on
+-- the bigserial id sequence so the default `nextval('app_events_id_seq')`
+-- succeeds. SELECT is intentionally NOT granted: the server modules call
+-- `.insert(row)` without `.select()`, and the append-only trigger blocks
+-- UPDATE/DELETE even for service_role. Sequence name verified via
+-- pg_get_serial_sequence('public.app_events','id') = public.app_events_id_seq.
+grant insert on table public.app_events to service_role;
+grant usage on sequence public.app_events_id_seq to service_role;
+
 -- storage.objects: we intentionally do NOT run
 --   `revoke insert, update, delete on storage.objects from anon, authenticated;`
 -- here. The migration role does not own storage.objects in managed Supabase

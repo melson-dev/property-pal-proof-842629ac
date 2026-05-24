@@ -211,21 +211,28 @@ $rxAuthUid  = [regex]'(?i)auth\.uid\s*\('
 $rxAppEvIns = [regex]'(?i)insert\s+into\s+public\.app_events'
 $rxCurUser  = [regex]'(?i)public\.current_user_'
 $rxCurMem   = [regex]'(?i)current_user_is_workspace_member'
+# Forbidden text[] append pattern: `_changed := _changed || '<literal>'`.
+# Caused 22P02 malformed array literal during the Gate 4B smoke. Authors
+# MUST use array_append(_changed, '<literal>') instead.
+$rxChangedConcat = [regex]"(?i)_changed\s*:=\s*_changed\s*\|\|\s*'"
 
 $hitsAuthUid  = New-Object System.Collections.ArrayList
 $hitsAppEvIns = New-Object System.Collections.ArrayList
 $hitsCurUser  = New-Object System.Collections.ArrayList
 $hitsCurMem   = New-Object System.Collections.ArrayList
+$hitsChangedConcat = New-Object System.Collections.ArrayList
 
 foreach ($s in $gateSlices) {
   $fqn = "$($s.Schema).$($s.Name)"
   $sawAuthUid = $false; $sawAppEv = $false; $sawCurUser = $false; $sawCurMem = $false
+  $sawChangedConcat = $false
   foreach ($ln in $s.Lines) {
     if (-not $sawAuthUid -and $rxAuthUid.IsMatch($ln))  { [void]$hitsAuthUid.Add($fqn);  $sawAuthUid = $true }
     if (-not $sawAppEv   -and $rxAppEvIns.IsMatch($ln)) { [void]$hitsAppEvIns.Add($fqn); $sawAppEv   = $true }
     if (-not $sawCurUser -and $rxCurUser.IsMatch($ln))  { [void]$hitsCurUser.Add($fqn);  $sawCurUser = $true }
     if (-not $sawCurMem  -and $rxCurMem.IsMatch($ln))   { [void]$hitsCurMem.Add($fqn);   $sawCurMem  = $true }
-    if ($sawAuthUid -and $sawAppEv -and $sawCurUser -and $sawCurMem) { break }
+    if (-not $sawChangedConcat -and $rxChangedConcat.IsMatch($ln)) { [void]$hitsChangedConcat.Add($fqn); $sawChangedConcat = $true }
+    if ($sawAuthUid -and $sawAppEv -and $sawCurUser -and $sawCurMem -and $sawChangedConcat) { break }
   }
 }
 
@@ -233,6 +240,7 @@ Write-Host ("auth.uid() in Gate 4B slices: {0} (expect 0)" -f $hitsAuthUid.Count
 Write-Host ("insert into public.app_events in Gate 4B slices: {0} (expect 0)" -f $hitsAppEvIns.Count)
 Write-Host ("public.current_user_* in Gate 4B slices: {0} (expect 0)" -f $hitsCurUser.Count)
 Write-Host ("current_user_is_workspace_member in Gate 4B slices: {0} (expect 0)" -f $hitsCurMem.Count)
+Write-Host ("_changed := _changed || '...' in Gate 4B slices: {0} (expect 0)" -f $hitsChangedConcat.Count)
 if ($hitsAuthUid.Count -ne 0) {
   Write-Error ('FAIL: auth.uid() in: ' + ($hitsAuthUid -join ', ')); exit 5
 }
@@ -244,6 +252,10 @@ if ($hitsCurUser.Count -ne 0) {
 }
 if ($hitsCurMem.Count -ne 0) {
   Write-Error ('FAIL: current_user_is_workspace_member used in: ' + ($hitsCurMem -join ', ') + '. Use private._internal_is_workspace_member with explicit args.'); exit 5
+}
+if ($hitsChangedConcat.Count -ne 0) {
+  Write-Error ("FAIL: forbidden ``_changed := _changed || '<literal>'`` pattern in: " + ($hitsChangedConcat -join ', ') + ". Use array_append(_changed, '<literal>') instead (PG 22P02 malformed array literal otherwise).")
+  exit 5
 }
 
 # ---- Grant posture (text-level) ----
