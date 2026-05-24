@@ -445,18 +445,23 @@ BEGIN
   END LOOP;
 
   -- Apply explicit clears.
-  IF 'price'                  = ANY(_clear_fields) AND _row.price                  IS NOT NULL THEN _row.price                  := NULL; _changed := _changed || 'price';                  END IF;
-  IF 'property_type_term_id'  = ANY(_clear_fields) AND _row.property_type_term_id  IS NOT NULL THEN _row.property_type_term_id  := NULL; _changed := _changed || 'property_type_term_id';  END IF;
-  IF 'room_count_term_id'     = ANY(_clear_fields) AND _row.room_count_term_id     IS NOT NULL THEN _row.room_count_term_id     := NULL; _changed := _changed || 'room_count_term_id';     END IF;
-  IF 'building_age_term_id'   = ANY(_clear_fields) AND _row.building_age_term_id   IS NOT NULL THEN _row.building_age_term_id   := NULL; _changed := _changed || 'building_age_term_id';   END IF;
-  IF 'area_id'                = ANY(_clear_fields) AND _row.area_id                IS NOT NULL THEN _row.area_id                := NULL; _changed := _changed || 'area_id';                END IF;
-  IF 'address_text'           = ANY(_clear_fields) AND _row.address_text           IS NOT NULL THEN _row.address_text           := NULL; _changed := _changed || 'address_text';           END IF;
-  IF 'gross_sqm'              = ANY(_clear_fields) AND _row.gross_sqm              IS NOT NULL THEN _row.gross_sqm              := NULL; _changed := _changed || 'gross_sqm';              END IF;
-  IF 'net_sqm'                = ANY(_clear_fields) AND _row.net_sqm                IS NOT NULL THEN _row.net_sqm                := NULL; _changed := _changed || 'net_sqm';                END IF;
-  IF 'floor'                  = ANY(_clear_fields) AND _row.floor                  IS NOT NULL THEN _row.floor                  := NULL; _changed := _changed || 'floor';                  END IF;
-  IF 'floor_label'            = ANY(_clear_fields) AND _row.floor_label            IS NOT NULL THEN _row.floor_label            := NULL; _changed := _changed || 'floor_label';            END IF;
-  IF 'total_floors'           = ANY(_clear_fields) AND _row.total_floors           IS NOT NULL THEN _row.total_floors           := NULL; _changed := _changed || 'total_floors';           END IF;
-  IF 'owner_contact_id'       = ANY(_clear_fields) AND _row.owner_contact_id       IS NOT NULL THEN _row.owner_contact_id       := NULL; _changed := _changed || 'owner_contact_id';       END IF;
+  -- NOTE: use array_append(...) instead of `_changed || 'literal'`. The `||`
+  -- operator against an untyped string literal is ambiguous in plpgsql and PG
+  -- attempts to coerce the right-hand side into a text[] array literal,
+  -- producing `22P02 malformed array literal: "title"`. array_append takes a
+  -- scalar element of the array's element type and is unambiguous.
+  IF 'price'                  = ANY(_clear_fields) AND _row.price                  IS NOT NULL THEN _row.price                  := NULL; _changed := array_append(_changed, 'price');                  END IF;
+  IF 'property_type_term_id'  = ANY(_clear_fields) AND _row.property_type_term_id  IS NOT NULL THEN _row.property_type_term_id  := NULL; _changed := array_append(_changed, 'property_type_term_id');  END IF;
+  IF 'room_count_term_id'     = ANY(_clear_fields) AND _row.room_count_term_id     IS NOT NULL THEN _row.room_count_term_id     := NULL; _changed := array_append(_changed, 'room_count_term_id');     END IF;
+  IF 'building_age_term_id'   = ANY(_clear_fields) AND _row.building_age_term_id   IS NOT NULL THEN _row.building_age_term_id   := NULL; _changed := array_append(_changed, 'building_age_term_id');   END IF;
+  IF 'area_id'                = ANY(_clear_fields) AND _row.area_id                IS NOT NULL THEN _row.area_id                := NULL; _changed := array_append(_changed, 'area_id');                END IF;
+  IF 'address_text'           = ANY(_clear_fields) AND _row.address_text           IS NOT NULL THEN _row.address_text           := NULL; _changed := array_append(_changed, 'address_text');           END IF;
+  IF 'gross_sqm'              = ANY(_clear_fields) AND _row.gross_sqm              IS NOT NULL THEN _row.gross_sqm              := NULL; _changed := array_append(_changed, 'gross_sqm');              END IF;
+  IF 'net_sqm'                = ANY(_clear_fields) AND _row.net_sqm                IS NOT NULL THEN _row.net_sqm                := NULL; _changed := array_append(_changed, 'net_sqm');                END IF;
+  IF 'floor'                  = ANY(_clear_fields) AND _row.floor                  IS NOT NULL THEN _row.floor                  := NULL; _changed := array_append(_changed, 'floor');                  END IF;
+  IF 'floor_label'            = ANY(_clear_fields) AND _row.floor_label            IS NOT NULL THEN _row.floor_label            := NULL; _changed := array_append(_changed, 'floor_label');            END IF;
+  IF 'total_floors'           = ANY(_clear_fields) AND _row.total_floors           IS NOT NULL THEN _row.total_floors           := NULL; _changed := array_append(_changed, 'total_floors');           END IF;
+  IF 'owner_contact_id'       = ANY(_clear_fields) AND _row.owner_contact_id       IS NOT NULL THEN _row.owner_contact_id       := NULL; _changed := array_append(_changed, 'owner_contact_id');       END IF;
 
   -- Title: trim, reject empty / oversize, then compare normalized.
   IF _title IS NOT NULL THEN
@@ -472,21 +477,21 @@ BEGIN
   -- text fields (title / address_text / floor_label) before compare so
   -- whitespace-only edits do not produce a false `changed_fields` entry or
   -- bump updated_at.
-  IF _title                 IS NOT NULL AND btrim(_title)                              IS DISTINCT FROM _row.title                THEN _row.title                := btrim(_title);                              _changed := _changed || 'title';                END IF;
-  IF _op_type               IS NOT NULL AND _op_type                                   IS DISTINCT FROM _row.op_type              THEN _row.op_type              := _op_type;                                   _changed := _changed || 'op_type';              END IF;
-  IF _currency_code         IS NOT NULL AND _currency_code                             IS DISTINCT FROM _row.currency_code        THEN _row.currency_code        := _currency_code;                             _changed := _changed || 'currency_code';        END IF;
-  IF _price                 IS NOT NULL AND _price                                     IS DISTINCT FROM _row.price                THEN _row.price                := _price;                                     _changed := _changed || 'price';                END IF;
-  IF _property_type_term_id IS NOT NULL AND _property_type_term_id                     IS DISTINCT FROM _row.property_type_term_id THEN _row.property_type_term_id := _property_type_term_id;                     _changed := _changed || 'property_type_term_id'; END IF;
-  IF _room_count_term_id    IS NOT NULL AND _room_count_term_id                        IS DISTINCT FROM _row.room_count_term_id   THEN _row.room_count_term_id   := _room_count_term_id;                        _changed := _changed || 'room_count_term_id';   END IF;
-  IF _building_age_term_id  IS NOT NULL AND _building_age_term_id                      IS DISTINCT FROM _row.building_age_term_id THEN _row.building_age_term_id := _building_age_term_id;                      _changed := _changed || 'building_age_term_id'; END IF;
-  IF _area_id               IS NOT NULL AND _area_id                                   IS DISTINCT FROM _row.area_id              THEN _row.area_id              := _area_id;                                   _changed := _changed || 'area_id';              END IF;
-  IF _address_text          IS NOT NULL AND NULLIF(btrim(_address_text), '')           IS DISTINCT FROM _row.address_text         THEN _row.address_text         := NULLIF(btrim(_address_text), '');           _changed := _changed || 'address_text';         END IF;
-  IF _gross_sqm             IS NOT NULL AND _gross_sqm                                 IS DISTINCT FROM _row.gross_sqm            THEN _row.gross_sqm            := _gross_sqm;                                 _changed := _changed || 'gross_sqm';            END IF;
-  IF _net_sqm               IS NOT NULL AND _net_sqm                                   IS DISTINCT FROM _row.net_sqm              THEN _row.net_sqm              := _net_sqm;                                   _changed := _changed || 'net_sqm';              END IF;
-  IF _floor                 IS NOT NULL AND _floor                                     IS DISTINCT FROM _row.floor                THEN _row.floor                := _floor;                                     _changed := _changed || 'floor';                END IF;
-  IF _floor_label           IS NOT NULL AND NULLIF(btrim(_floor_label), '')            IS DISTINCT FROM _row.floor_label          THEN _row.floor_label          := NULLIF(btrim(_floor_label), '');            _changed := _changed || 'floor_label';          END IF;
-  IF _total_floors          IS NOT NULL AND _total_floors                              IS DISTINCT FROM _row.total_floors         THEN _row.total_floors         := _total_floors;                              _changed := _changed || 'total_floors';         END IF;
-  IF _owner_contact_id      IS NOT NULL AND _owner_contact_id                          IS DISTINCT FROM _row.owner_contact_id     THEN _row.owner_contact_id     := _owner_contact_id;                          _changed := _changed || 'owner_contact_id';     END IF;
+  IF _title                 IS NOT NULL AND btrim(_title)                              IS DISTINCT FROM _row.title                THEN _row.title                := btrim(_title);                              _changed := array_append(_changed, 'title');                END IF;
+  IF _op_type               IS NOT NULL AND _op_type                                   IS DISTINCT FROM _row.op_type              THEN _row.op_type              := _op_type;                                   _changed := array_append(_changed, 'op_type');              END IF;
+  IF _currency_code         IS NOT NULL AND _currency_code                             IS DISTINCT FROM _row.currency_code        THEN _row.currency_code        := _currency_code;                             _changed := array_append(_changed, 'currency_code');        END IF;
+  IF _price                 IS NOT NULL AND _price                                     IS DISTINCT FROM _row.price                THEN _row.price                := _price;                                     _changed := array_append(_changed, 'price');                END IF;
+  IF _property_type_term_id IS NOT NULL AND _property_type_term_id                     IS DISTINCT FROM _row.property_type_term_id THEN _row.property_type_term_id := _property_type_term_id;                     _changed := array_append(_changed, 'property_type_term_id'); END IF;
+  IF _room_count_term_id    IS NOT NULL AND _room_count_term_id                        IS DISTINCT FROM _row.room_count_term_id   THEN _row.room_count_term_id   := _room_count_term_id;                        _changed := array_append(_changed, 'room_count_term_id');   END IF;
+  IF _building_age_term_id  IS NOT NULL AND _building_age_term_id                      IS DISTINCT FROM _row.building_age_term_id THEN _row.building_age_term_id := _building_age_term_id;                      _changed := array_append(_changed, 'building_age_term_id'); END IF;
+  IF _area_id               IS NOT NULL AND _area_id                                   IS DISTINCT FROM _row.area_id              THEN _row.area_id              := _area_id;                                   _changed := array_append(_changed, 'area_id');              END IF;
+  IF _address_text          IS NOT NULL AND NULLIF(btrim(_address_text), '')           IS DISTINCT FROM _row.address_text         THEN _row.address_text         := NULLIF(btrim(_address_text), '');           _changed := array_append(_changed, 'address_text');         END IF;
+  IF _gross_sqm             IS NOT NULL AND _gross_sqm                                 IS DISTINCT FROM _row.gross_sqm            THEN _row.gross_sqm            := _gross_sqm;                                 _changed := array_append(_changed, 'gross_sqm');            END IF;
+  IF _net_sqm               IS NOT NULL AND _net_sqm                                   IS DISTINCT FROM _row.net_sqm              THEN _row.net_sqm              := _net_sqm;                                   _changed := array_append(_changed, 'net_sqm');              END IF;
+  IF _floor                 IS NOT NULL AND _floor                                     IS DISTINCT FROM _row.floor                THEN _row.floor                := _floor;                                     _changed := array_append(_changed, 'floor');                END IF;
+  IF _floor_label           IS NOT NULL AND NULLIF(btrim(_floor_label), '')            IS DISTINCT FROM _row.floor_label          THEN _row.floor_label          := NULLIF(btrim(_floor_label), '');            _changed := array_append(_changed, 'floor_label');          END IF;
+  IF _total_floors          IS NOT NULL AND _total_floors                              IS DISTINCT FROM _row.total_floors         THEN _row.total_floors         := _total_floors;                              _changed := array_append(_changed, 'total_floors');         END IF;
+  IF _owner_contact_id      IS NOT NULL AND _owner_contact_id                          IS DISTINCT FROM _row.owner_contact_id     THEN _row.owner_contact_id     := _owner_contact_id;                          _changed := array_append(_changed, 'owner_contact_id');     END IF;
 
   -- If owner_contact_id changed to a non-null value, re-validate it.
   IF 'owner_contact_id' = ANY(_changed) AND _row.owner_contact_id IS NOT NULL THEN
