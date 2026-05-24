@@ -46,7 +46,7 @@ BEGIN
     RAISE EXCEPTION
       'corrective 0080: target function private._internal_gate4b_property_update(18-arg) not found';
   END IF;
-END
+END;
 $preflight$;
 
 CREATE OR REPLACE FUNCTION private._internal_gate4b_property_update(
@@ -231,7 +231,7 @@ BEGIN
   IF position('array_append(_changed' IN _src) = 0 THEN
     RAISE EXCEPTION 'corrective 0080 invariants: function body missing expected array_append(_changed, ...) calls';
   END IF;
-END
+END;
 $invariants$;
 
 COMMIT;

@@ -8,33 +8,32 @@
 -- src/lib/app-events.server.ts -> recordEventBestEffort / recordEventStrict
 -- (both call supabaseAdmin.from('app_events').insert(buildRow(args)) WITHOUT
 -- .select()) silently failed with `permission denied for ...` for every
--- Gate 4B property.* event. Inspection of information_schema.role_table_grants
--- for public.app_events showed ZERO rows (the 0016 baseline only granted
--- SELECT to authenticated; service_role inherited nothing usable for INSERT).
+-- Gate 4B property.* event. The 0016 baseline only granted SELECT to
+-- authenticated; service_role inherited nothing usable for INSERT.
 --
 -- The bigserial sequence behind app_events.id is `public.app_events_id_seq`,
 -- verified via:
 --     SELECT pg_get_serial_sequence('public.app_events','id');
 --     -> 'public.app_events_id_seq'
 --
--- Minimal grant posture
+-- Grant posture (final)
 -- ---------------------
--- service_role MUST be able to:
---   * INSERT a row into public.app_events
---   * advance the id sequence (nextval)
--- service_role MUST NOT receive SELECT/UPDATE/DELETE here:
---   * .select() is never chained in app-events.server.ts
---   * the append-only trigger blocks UPDATE/DELETE for everyone (including
---     service_role bypass-RLS), so granting them would only be misleading.
--- anon/authenticated/PUBLIC remain unchanged (SELECT-to-authenticated only,
--- governed by app_events RLS policy from 0013_gate2_app_events.sql).
+--   Table public.app_events:
+--     anon/authenticated/PUBLIC : revoked
+--     authenticated             : SELECT
+--     service_role              : INSERT (no SELECT/UPDATE/DELETE)
+--   Sequence public.app_events_id_seq:
+--     anon/authenticated/PUBLIC : revoked
+--     service_role              : USAGE  (no SELECT/UPDATE)
+--
+-- The append-only trigger blocks UPDATE/DELETE even for service_role.
+-- No SELECT is granted to service_role because app-events.server.ts uses
+-- `.insert(row)` without `.select()`.
 
 BEGIN;
 
 -- Preflight: confirm the table + sequence still exist and the sequence is
--- the one backing app_events.id. If the sequence ever gets renamed, this
--- migration must be rewritten with the new name, not silently grant the
--- wrong sequence.
+-- the one backing app_events.id.
 DO $preflight$
 DECLARE
   _seq text;
@@ -46,64 +45,156 @@ BEGIN
   IF _seq IS DISTINCT FROM 'public.app_events_id_seq' THEN
     RAISE EXCEPTION 'corrective 0081: unexpected app_events.id sequence: %', _seq;
   END IF;
-END
+END;
 $preflight$;
 
-GRANT INSERT ON TABLE public.app_events     TO service_role;
-GRANT USAGE  ON SEQUENCE public.app_events_id_seq TO service_role;
+-- Table grants
+REVOKE ALL ON TABLE public.app_events
+  FROM anon, authenticated, PUBLIC;
 
--- Defensive: ensure no SELECT/UPDATE/DELETE leaked in from earlier
--- experiments. INSERT-only is the contract.
-REVOKE SELECT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
-  ON TABLE public.app_events FROM service_role;
--- Re-grant INSERT (the blanket REVOKE above does not touch INSERT, but be
--- explicit so a future copy-paste of this block stays correct).
-GRANT INSERT ON TABLE public.app_events TO service_role;
+GRANT SELECT ON TABLE public.app_events
+  TO authenticated;
 
--- Re-assert the client-role posture from 0016 so this corrective migration
--- is self-contained even if applied out of order with future grant edits.
-REVOKE ALL ON TABLE public.app_events FROM anon, authenticated;
-GRANT SELECT ON TABLE public.app_events TO authenticated;
+GRANT INSERT ON TABLE public.app_events
+  TO service_role;
+
+-- Sequence grants
+REVOKE ALL ON SEQUENCE public.app_events_id_seq
+  FROM anon, authenticated, PUBLIC;
+
+GRANT USAGE ON SEQUENCE public.app_events_id_seq
+  TO service_role;
 
 DO $invariants$
 DECLARE
-  _has_insert boolean;
-  _has_seq    boolean;
-  _has_select_auth boolean;
-  _anon_priv_count int;
+  -- Forbidden table privileges for service_role (must all be absent):
+  _table_forbidden text[] := ARRAY['SELECT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN'];
+  _seq_forbidden   text[] := ARRAY['SELECT','UPDATE'];
+
+  _rel_oid oid;
+  _seq_oid oid;
+
+  _service_role_oid oid;
+  _authenticated_oid oid;
+  _anon_oid oid;
+
+  _service_table_privs text[];
+  _service_seq_privs   text[];
+  _auth_table_privs    text[];
+  _anon_table_privs    text[];
+  _public_table_privs  text[];
+  _anon_seq_privs      text[];
+  _auth_seq_privs      text[];
+  _public_seq_privs    text[];
+
+  p text;
 BEGIN
-  SELECT bool_or(privilege_type = 'INSERT') INTO _has_insert
-    FROM information_schema.role_table_grants
-   WHERE table_schema = 'public' AND table_name = 'app_events'
-     AND grantee = 'service_role';
-  IF NOT COALESCE(_has_insert, false) THEN
-    RAISE EXCEPTION 'corrective 0081 invariants: service_role missing INSERT on public.app_events';
+  SELECT c.oid INTO _rel_oid
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public' AND c.relname = 'app_events' AND c.relkind = 'r';
+  IF _rel_oid IS NULL THEN
+    RAISE EXCEPTION 'corrective 0081 invariants: public.app_events relation not found';
   END IF;
 
-  SELECT bool_or(privilege_type = 'USAGE') INTO _has_seq
-    FROM information_schema.role_usage_grants
-   WHERE object_schema = 'public' AND object_name = 'app_events_id_seq'
-     AND grantee = 'service_role';
-  IF NOT COALESCE(_has_seq, false) THEN
-    RAISE EXCEPTION 'corrective 0081 invariants: service_role missing USAGE on public.app_events_id_seq';
+  SELECT c.oid INTO _seq_oid
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public' AND c.relname = 'app_events_id_seq' AND c.relkind = 'S';
+  IF _seq_oid IS NULL THEN
+    RAISE EXCEPTION 'corrective 0081 invariants: public.app_events_id_seq sequence not found';
   END IF;
 
-  SELECT bool_or(privilege_type = 'SELECT') INTO _has_select_auth
-    FROM information_schema.role_table_grants
-   WHERE table_schema = 'public' AND table_name = 'app_events'
-     AND grantee = 'authenticated';
-  IF NOT COALESCE(_has_select_auth, false) THEN
-    RAISE EXCEPTION 'corrective 0081 invariants: authenticated lost SELECT on public.app_events';
+  SELECT oid INTO _service_role_oid  FROM pg_roles WHERE rolname = 'service_role';
+  SELECT oid INTO _authenticated_oid FROM pg_roles WHERE rolname = 'authenticated';
+  SELECT oid INTO _anon_oid          FROM pg_roles WHERE rolname = 'anon';
+
+  -- Collect privileges per (object, grantee) via aclexplode. PUBLIC grantee = 0.
+  SELECT COALESCE(array_agg(DISTINCT ae.privilege_type), '{}')
+    INTO _service_table_privs
+    FROM pg_class c, aclexplode(c.relacl) ae
+   WHERE c.oid = _rel_oid AND ae.grantee = _service_role_oid;
+
+  SELECT COALESCE(array_agg(DISTINCT ae.privilege_type), '{}')
+    INTO _auth_table_privs
+    FROM pg_class c, aclexplode(c.relacl) ae
+   WHERE c.oid = _rel_oid AND ae.grantee = _authenticated_oid;
+
+  SELECT COALESCE(array_agg(DISTINCT ae.privilege_type), '{}')
+    INTO _anon_table_privs
+    FROM pg_class c, aclexplode(c.relacl) ae
+   WHERE c.oid = _rel_oid AND ae.grantee = _anon_oid;
+
+  SELECT COALESCE(array_agg(DISTINCT ae.privilege_type), '{}')
+    INTO _public_table_privs
+    FROM pg_class c, aclexplode(c.relacl) ae
+   WHERE c.oid = _rel_oid AND ae.grantee = 0;
+
+  SELECT COALESCE(array_agg(DISTINCT ae.privilege_type), '{}')
+    INTO _service_seq_privs
+    FROM pg_class c, aclexplode(c.relacl) ae
+   WHERE c.oid = _seq_oid AND ae.grantee = _service_role_oid;
+
+  SELECT COALESCE(array_agg(DISTINCT ae.privilege_type), '{}')
+    INTO _anon_seq_privs
+    FROM pg_class c, aclexplode(c.relacl) ae
+   WHERE c.oid = _seq_oid AND ae.grantee = _anon_oid;
+
+  SELECT COALESCE(array_agg(DISTINCT ae.privilege_type), '{}')
+    INTO _auth_seq_privs
+    FROM pg_class c, aclexplode(c.relacl) ae
+   WHERE c.oid = _seq_oid AND ae.grantee = _authenticated_oid;
+
+  SELECT COALESCE(array_agg(DISTINCT ae.privilege_type), '{}')
+    INTO _public_seq_privs
+    FROM pg_class c, aclexplode(c.relacl) ae
+   WHERE c.oid = _seq_oid AND ae.grantee = 0;
+
+  -- Table: service_role must have INSERT and nothing else.
+  IF NOT ('INSERT' = ANY(_service_table_privs)) THEN
+    RAISE EXCEPTION 'corrective 0081 invariants: service_role missing INSERT on public.app_events (have=%)', _service_table_privs;
+  END IF;
+  FOREACH p IN ARRAY _table_forbidden LOOP
+    IF p = ANY(_service_table_privs) THEN
+      RAISE EXCEPTION 'corrective 0081 invariants: service_role has forbidden table privilege % on public.app_events', p;
+    END IF;
+  END LOOP;
+
+  -- Table: authenticated must have SELECT only.
+  IF NOT ('SELECT' = ANY(_auth_table_privs)) THEN
+    RAISE EXCEPTION 'corrective 0081 invariants: authenticated missing SELECT on public.app_events (have=%)', _auth_table_privs;
+  END IF;
+  IF array_length(_auth_table_privs, 1) <> 1 THEN
+    RAISE EXCEPTION 'corrective 0081 invariants: authenticated has extra table privileges on public.app_events: %', _auth_table_privs;
   END IF;
 
-  SELECT count(*) INTO _anon_priv_count
-    FROM information_schema.role_table_grants
-   WHERE table_schema = 'public' AND table_name = 'app_events'
-     AND grantee = 'anon';
-  IF _anon_priv_count <> 0 THEN
-    RAISE EXCEPTION 'corrective 0081 invariants: anon has unexpected privileges (%) on public.app_events', _anon_priv_count;
+  -- Table: anon and PUBLIC must have no privileges.
+  IF array_length(_anon_table_privs, 1) IS NOT NULL THEN
+    RAISE EXCEPTION 'corrective 0081 invariants: anon has unexpected table privileges on public.app_events: %', _anon_table_privs;
   END IF;
-END
+  IF array_length(_public_table_privs, 1) IS NOT NULL THEN
+    RAISE EXCEPTION 'corrective 0081 invariants: PUBLIC has unexpected table privileges on public.app_events: %', _public_table_privs;
+  END IF;
+
+  -- Sequence: service_role must have USAGE and nothing else.
+  IF NOT ('USAGE' = ANY(_service_seq_privs)) THEN
+    RAISE EXCEPTION 'corrective 0081 invariants: service_role missing USAGE on public.app_events_id_seq (have=%)', _service_seq_privs;
+  END IF;
+  FOREACH p IN ARRAY _seq_forbidden LOOP
+    IF p = ANY(_service_seq_privs) THEN
+      RAISE EXCEPTION 'corrective 0081 invariants: service_role has forbidden sequence privilege % on public.app_events_id_seq', p;
+    END IF;
+  END LOOP;
+
+  -- Sequence: anon/authenticated/PUBLIC must have no privileges.
+  IF array_length(_anon_seq_privs, 1) IS NOT NULL THEN
+    RAISE EXCEPTION 'corrective 0081 invariants: anon has unexpected sequence privileges: %', _anon_seq_privs;
+  END IF;
+  IF array_length(_auth_seq_privs, 1) IS NOT NULL THEN
+    RAISE EXCEPTION 'corrective 0081 invariants: authenticated has unexpected sequence privileges: %', _auth_seq_privs;
+  END IF;
+  IF array_length(_public_seq_privs, 1) IS NOT NULL THEN
+    RAISE EXCEPTION 'corrective 0081 invariants: PUBLIC has unexpected sequence privileges: %', _public_seq_privs;
+  END IF;
+END;
 $invariants$;
 
 COMMIT;
