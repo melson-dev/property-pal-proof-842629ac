@@ -112,38 +112,93 @@ $NonDefinerHelpers = @(
 $expectedDefiner = $wrappers + $cores + ($helpers - $NonDefinerHelpers.Count)
 $totalFns        = $wrappers + $cores + $helpers
 
-$secdef = ([regex]::Matches($code, '(?im)\bsecurity\s+definer\b')).Count
-$setSP  = ([regex]::Matches($code, "(?im)\bset\s+search_path\s*=\s*''")).Count
-Write-Host "SECURITY DEFINER count: $secdef (expect >= $expectedDefiner)"
-Write-Host "SET search_path = '' count: $setSP (expect >= $totalFns)"
-if ($secdef -lt $expectedDefiner) {
-  Write-Error "FAIL: expected at least $expectedDefiner SECURITY DEFINER markers (wrappers + cores + definer helpers), got $secdef."
-  exit 4
+# Per-function slice validation. PS 5.1's [regex]::Matches against the
+# large multi-line UTF-8 $code string returned 0 for the multi-token
+# `\bsecurity\s+definer\b` pattern even though SECURITY DEFINER is present
+# 20+ times in the artifact (verified by line-scan and by Python). Avoid
+# the whole-file regex entirely: walk lines, build a slice per CREATE
+# FUNCTION (from its header line up to but excluding the next CREATE
+# FUNCTION), classify by schema + name, then assert SECURITY DEFINER /
+# SET search_path = '' per slice with a simple line-by-line scan.
+$rxCreate = [regex]'^\s*CREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)'
+$rxSecDef = [regex]'(?i)\bSECURITY\s+DEFINER\b'
+$rxSetSp  = [regex]"(?i)\bSET\s+SEARCH_PATH\s*=\s*''"
+
+$slices = New-Object System.Collections.ArrayList
+$current = $null
+$allLines = Get-Content -LiteralPath $OutPath
+for ($i = 0; $i -lt $allLines.Count; $i++) {
+  $rawLine = $allLines[$i]
+  $clean   = ($rawLine -replace '--.*$','')
+  $m = $rxCreate.Match($clean)
+  if ($m.Success) {
+    if ($current) { [void]$slices.Add($current) }
+    $schema = $m.Groups[2].Value.ToLower()
+    $name   = $m.Groups[3].Value
+    $kind   = 'other'
+    if ($schema -eq 'public'  -and $name -like 'server_gate4b_*')    { $kind = 'wrapper' }
+    elseif ($schema -eq 'private' -and $name -like '_internal_gate4b_*') { $kind = 'core' }
+    elseif ($schema -eq 'private' -and $name -like '_gate4b_*')          { $kind = 'helper' }
+    $current = [PSCustomObject]@{
+      Schema = $schema
+      Name   = $name
+      Kind   = $kind
+      Lines  = New-Object System.Collections.ArrayList
+    }
+  }
+  if ($current) { [void]$current.Lines.Add($clean) }
 }
-if ($setSP -lt $totalFns) {
-  Write-Error "FAIL: SET search_path = '' occurrences ($setSP) less than total Gate 4B function count ($totalFns)."
+if ($current) { [void]$slices.Add($current) }
+
+$gateSlices = @($slices | Where-Object { $_.Kind -ne 'other' })
+Write-Host ("Gate 4B function slices captured: {0}" -f $gateSlices.Count)
+if ($gateSlices.Count -ne $totalFns) {
+  Write-Error ("FAIL: captured {0} Gate 4B slices, expected {1}." -f $gateSlices.Count, $totalFns)
   exit 4
 }
 
-# Spot-check: each non-definer helper appears as a CREATE OR REPLACE FUNCTION
-# and is NOT followed by SECURITY DEFINER before the next CREATE/end of file.
-foreach ($h in $NonDefinerHelpers) {
-  $pattern = '(?is)create\s+or\s+replace\s+function\s+private\.' + [regex]::Escape($h) + '\b.*?(?=create\s+or\s+replace\s+function|\Z)'
-  $m = [regex]::Match($code, $pattern)
-  if (-not $m.Success) {
-    Write-Error "FAIL: expected non-definer helper private.$h not found."
-    exit 4
+$definerCount = 0
+$missingDefiner = New-Object System.Collections.ArrayList
+$leakedDefiner  = New-Object System.Collections.ArrayList
+$missingSp      = New-Object System.Collections.ArrayList
+foreach ($s in $gateSlices) {
+  $hasDef = $false
+  $hasSp  = $false
+  foreach ($ln in $s.Lines) {
+    if (-not $hasDef -and $rxSecDef.IsMatch($ln)) { $hasDef = $true }
+    if (-not $hasSp  -and $rxSetSp.IsMatch($ln))  { $hasSp  = $true }
+    if ($hasDef -and $hasSp) { break }
   }
-  if ($m.Value -match '(?i)\bsecurity\s+definer\b') {
-    Write-Error "FAIL: helper private.$h is documented as non-definer but body contains SECURITY DEFINER."
-    exit 4
+  $shouldBeDefiner = $true
+  if ($s.Kind -eq 'helper' -and ($NonDefinerHelpers -contains $s.Name)) { $shouldBeDefiner = $false }
+  if ($shouldBeDefiner) {
+    if ($hasDef) { $definerCount++ } else { [void]$missingDefiner.Add("$($s.Schema).$($s.Name)") }
+  } else {
+    if ($hasDef) { [void]$leakedDefiner.Add("$($s.Schema).$($s.Name)") }
   }
-  if ($m.Value -notmatch "(?i)\bset\s+search_path\s*=\s*''") {
-    Write-Error "FAIL: non-definer helper private.$h is missing SET search_path = ''."
-    exit 4
-  }
+  if (-not $hasSp) { [void]$missingSp.Add("$($s.Schema).$($s.Name)") }
 }
-Write-Host "OK: non-definer helpers verified ($($NonDefinerHelpers.Count))."
+
+Write-Host ("SECURITY DEFINER functions: {0} (expect {1})" -f $definerCount, $expectedDefiner)
+Write-Host ("SET search_path = '' functions: {0} (expect {1})" -f ($gateSlices.Count - $missingSp.Count), $totalFns)
+
+if ($missingDefiner.Count -gt 0) {
+  Write-Error ("FAIL: missing SECURITY DEFINER on: " + ($missingDefiner -join ', '))
+  exit 4
+}
+if ($leakedDefiner.Count -gt 0) {
+  Write-Error ("FAIL: non-definer helpers carry SECURITY DEFINER: " + ($leakedDefiner -join ', '))
+  exit 4
+}
+if ($missingSp.Count -gt 0) {
+  Write-Error ("FAIL: missing SET search_path = '' on: " + ($missingSp -join ', '))
+  exit 4
+}
+if ($definerCount -ne $expectedDefiner) {
+  Write-Error ("FAIL: SECURITY DEFINER count {0} != expected {1}." -f $definerCount, $expectedDefiner)
+  exit 4
+}
+Write-Host ("OK: per-function SECURITY DEFINER and search_path validated ({0} definer, {1} non-definer)." -f $definerCount, ($gateSlices.Count - $definerCount))
 
 # ---- Forbidden tokens inside RPC bodies ----
 # Scope: code outside the §E invariants DO-block, which legitimately MENTIONS
