@@ -346,11 +346,11 @@ BEGIN
     created_by, updated_by
   ) VALUES (
     _workspace_id, _actor_user_id, _owner_contact_id,
-    _title, _op_type,
+    btrim(_title), _op_type,
     _property_type_term_id, _currency_code, _price,
-    _area_id, _address_text,
+    _area_id, NULLIF(btrim(_address_text), ''),
     _room_count_term_id, _building_age_term_id,
-    _gross_sqm, _net_sqm, _floor, _floor_label, _total_floors,
+    _gross_sqm, _net_sqm, _floor, NULLIF(btrim(_floor_label), ''), _total_floors,
     _status_term, COALESCE(_visibility, 'private'::public.visibility),
     _actor_user_id, _actor_user_id
   ) RETURNING id INTO _new_id;
