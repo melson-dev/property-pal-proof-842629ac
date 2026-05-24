@@ -20,6 +20,8 @@ is identified `G4B-RPC-<area>-<n>`.
 | G4B-RPC-S-8 | Every mutation RPC body contains `for update` on `public.properties`. |
 | G4B-RPC-S-9 | `_internal_gate4b_property_default_list` body contains `LIMIT _eff_limit OFFSET _eff_offset` and `count(*)`-equivalent (`jsonb_array_length`) is computed AFTER the filter. |
 | G4B-RPC-S-10 | Invariant `DO` block §E exists and raises `gate4b.invariant_*` on violation (string scan). |
+| G4B-RPC-S-11 | No `_changed := _changed \|\| '<lit>'` pattern anywhere in Gate 4B function bodies. Enforced by `scripts/check-gate4b-rpc-artifact.ps1`. Authors MUST use `array_append(_changed, '<lit>')`; otherwise PG raises `22P02 malformed array literal` at runtime (see corrective `0080_gate4b_corrective_update_array_append.sql`). |
+| G4B-RPC-S-12 | Smoke must assert update real-change returns `metadata.changed_fields = ['<field>']`; update no-op returns `metadata.no_op === true` and writes no `app_events` row; clear-field path returns `changed_fields = ['<field>']` with the column NULL on the row; each successful Gate 4B mutation produces exactly one matching `public.app_events` row with sanitized metadata only. |
 
 ## 2. Apply-time (atomic transaction) checks
 
