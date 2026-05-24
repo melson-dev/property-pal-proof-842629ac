@@ -102,7 +102,7 @@ BEGIN
   IF position(quote_literal('property_status') IN v_def) > 0 THEN
     RAISE EXCEPTION 'gate4b.vocab_category_check_drift: property_status is already present in vocabulary_terms_category_chk; def=%', v_def;
   END IF;
-END
+END;
 $gate4b_vocab_pre$;
 
 -- Assertions passed. Replace the constraint with the same name, preserving
@@ -163,7 +163,7 @@ BEGIN
     RAISE EXCEPTION 'gate4b.vocab_category_check_post_drift: post-apply CHECK missing categories: %; def=%',
       v_missing, v_def;
   END IF;
-END
+END;
 $gate4b_vocab_post$;
 
 COMMIT;

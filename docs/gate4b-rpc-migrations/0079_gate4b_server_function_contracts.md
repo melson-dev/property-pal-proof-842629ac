@@ -92,18 +92,56 @@ forbidden — schema tests assert this.
 Each adapter:
 
 1. Calls the corresponding `server_gate4b_property_*` via the
-   `service_role` `supabaseAdmin` client (never `supabase` /
-   `supabase` browser client).
-2. Receives a DTO `{ ok, … , event_type, subject_type, subject_id, metadata }`.
+   `service_role` `supabaseAdmin` client (never the browser
+   `supabase` client).
+2. Receives a DTO `{ ok, ..., event_type, subject_type, subject_id, metadata }`.
 3. Builds a sanitized metadata object using the per-event allow-list
    below.
-4. Calls `recordEventBestEffort(event_type, { workspace_id, subject_type, subject_id, metadata })`.
-5. Returns the DTO (minus `event_type`/`subject_*`/`metadata` control
-   fields) to the serverFn caller.
+4. Calls `recordEventBestEffort({ event_type, workspace_id, actor_user_id, subject_type, subject_id, metadata })`.
+   - The actual API in `src/lib/app-events.server.ts` takes a SINGLE
+     `RecordEventArgs` object that includes `event_type` and
+     `actor_user_id`. It does NOT derive the actor from any ambient
+     auth context.
+   - The serverFn passes `context.userId` (from `requireSupabaseAuth`)
+     as `actor_user_id` explicitly. The DTO's `subject_*` and
+     `event_type` come straight from the RPC.
+   - `recordEventBestEffort` already filters `metadata` against
+     `METADATA_ALLOWLIST[event_type]`, but the serverFn STILL builds
+     `metadata` defensively via the per-event sanitizer in §4 so that
+     forbidden values are dropped before the second-layer key filter
+     ever sees them.
+5. Returns the DTO to the serverFn caller, stripping the audit-control
+   fields (`event_type`, `subject_type`, `subject_id`, `metadata`) so
+   the UI never re-constructs an event row.
 
-The serverFn NEVER re-derives an `actor_user_id` from the DTO. The
-event row's `actor_user_id` is set by `recordEventBestEffort` from
-`context.userId`.
+The serverFn NEVER trusts a DTO-supplied `actor_user_id`. The audit
+row's `actor_user_id` is always `context.userId`.
+
+### Prerequisite: `app-events.server.ts` must list every Gate 4B event
+
+Before the first Gate 4B serverFn ships, append the canonical past-tense
+event names to the `EventType` union and `METADATA_ALLOWLIST` in
+`src/lib/app-events.server.ts`:
+
+```ts
+| 'property.created'
+| 'property.updated'
+| 'property.status_changed'
+| 'property.visibility_changed'
+| 'property.trashed'
+| 'property.restored'
+
+// METADATA_ALLOWLIST additions:
+'property.created':            [],
+'property.updated':            ['changed_fields'],
+'property.status_changed':     ['from_slug', 'to_slug'],
+'property.visibility_changed': ['from', 'to'],
+'property.trashed':            ['reason'],
+'property.restored':           [],
+```
+
+Sending an unknown `event_type` to `recordEventBestEffort` is silently
+dropped today; the static test must also assert these entries exist.
 
 ---
 
@@ -147,6 +185,7 @@ raw code to the server-side audit log only (never to the browser).
 | `not_workspace_member`           | `NOT_WORKSPACE_MEMBER`    | `prop.error.not_workspace_member` | toast      |
 | `workspace_required`             | `WORKSPACE_REQUIRED`      | `prop.error.workspace_required`   | toast      |
 | `title_required`                 | `TITLE_REQUIRED`          | `prop.error.title_required`       | inline (`title`) |
+| `title_too_long`                 | `TITLE_TOO_LONG`          | `prop.error.title_too_long`       | inline (`title`) |
 | `op_type_required`               | `OP_TYPE_REQUIRED`        | `prop.error.op_type_required`     | inline (`op_type`) |
 | `currency_required`              | `CURRENCY_REQUIRED`       | `prop.error.currency_required`    | inline (`currency_code`) |
 | `status_unknown`                 | `STATUS_UNKNOWN`          | `prop.error.status_unknown`       | inline (`status_slug`) |
@@ -154,6 +193,10 @@ raw code to the server-side audit log only (never to the browser).
 | `owner_contact_not_found`        | `OWNER_CONTACT_NOT_FOUND` | `prop.error.owner_contact_not_found` | inline (`owner_contact_id`) |
 | `owner_contact_wrong_workspace`  | `OWNER_CONTACT_WRONG_WORKSPACE` | `prop.error.owner_contact_wrong_workspace` | inline (`owner_contact_id`) |
 | `owner_contact_trashed`          | `OWNER_CONTACT_TRASHED`   | `prop.error.owner_contact_trashed` | inline (`owner_contact_id`) |
+| `area_unknown`                   | `AREA_UNKNOWN`            | `prop.error.area_unknown`         | inline (`area_id`) |
+| `area_inactive`                  | `AREA_INACTIVE`           | `prop.error.area_inactive`        | inline (`area_id`) |
+| `helper_signature_drift`         | `HELPER_SIGNATURE_DRIFT`  | `prop.error.helper_signature_drift` | toast (operator) |
+| `table_missing`                  | `TABLE_MISSING`           | `prop.error.table_missing`        | toast (operator) |
 | `price_negative`                 | `PRICE_NEGATIVE`          | `prop.error.price_negative`       | inline (`price`) |
 | `gross_sqm_negative`             | `GROSS_SQM_NEGATIVE`      | `prop.error.gross_sqm_negative`   | inline (`gross_sqm`) |
 | `net_sqm_negative`               | `NET_SQM_NEGATIVE`        | `prop.error.net_sqm_negative`     | inline (`net_sqm`) |

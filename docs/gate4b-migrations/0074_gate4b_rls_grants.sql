@@ -31,7 +31,7 @@ BEGIN
   IF to_regprocedure('public.current_user_is_workspace_member(uuid)') IS NULL THEN
     RAISE EXCEPTION 'gate4b.helper_missing: public.current_user_is_workspace_member(uuid) is required for properties RLS';
   END IF;
-END
+END;
 $gate4b_rls_pre$;
 
 -- Read-only policies (split mirrors Gate 4A customer_requests for clarity).

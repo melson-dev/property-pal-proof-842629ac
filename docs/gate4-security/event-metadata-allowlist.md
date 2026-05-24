@@ -166,10 +166,10 @@ The stale verbs `property.create`, `property.update`,
 | event_type                       | Additional allowed keys                         | Notes |
 |----------------------------------|-------------------------------------------------|-------|
 | `property.created`               | (none beyond §2)                                | `subject_id` carries the row. **No** `price`, `address_text`, `area_id`/area names, `owner_contact_id`/owner names, `completeness_score`, raw payloads, row diffs. |
-| `property.updated`               | `changed_field_names`                           | Field **names** only, never values. No row diff, no before/after pair. |
-| `property.status_changed`        | `from_slug`, `to_slug`                          | `property_status` slugs only (`active`/`passive`/`sold`/`rented`/`archived`). |
+| `property.updated`               | `changed_fields`                                | Field **names** only, never values. No row diff, no before/after pair. Key is `changed_fields` (matches `0077` RPC DTO and `src/lib/app-events.server.ts` allow-list). |
+| `property.status_changed`        | `from_slug`, `to_slug`                          | `property_status` slugs only (`active`/`passive`/`sold`/`rented`/`archived`). Unknown slugs are dropped by the TS sanitizer; the RPC also redacts via the `slug_redacted` sentinel which is dropped before insert. |
 | `property.visibility_changed`    | `from`, `to`                                    | Optional event; emitted only when `set_visibility` is called. `visibility` enum only. UI never calls this in v1. |
-| `property.trashed`               | `reason` (scrubbed, trash_reason enum)          | |
+| `property.trashed`               | `reason` (scrubbed, `trash_reason` enum)        | Reuses Gate 3 / Gate 4A `public.trash_reason` enum. |
 | `property.restored`              | (none beyond §2)                                | |
 
 Explicitly forbidden in any `property.*` metadata (restates §3 for
@@ -180,6 +180,9 @@ emphasis; CHECK + static scan must reject):
 - `owner_contact_id`, owner contact names / phones / emails
 - `title` or any free-form user text
 - raw row payloads, JSON diffs, before/after pairs
+- `no_op`, `slug_redacted` — RPC control sentinels; the TS sanitizer
+  must drop these before calling `recordEventBestEffort`, and `updated`
+  events whose DTO carries `no_op:true` must not be emitted at all.
 - `completeness_score` — removed from the v4 allow-list; only re-add if
   a separately approved Gate 4B sub-scope reintroduces it with its own
   review.
