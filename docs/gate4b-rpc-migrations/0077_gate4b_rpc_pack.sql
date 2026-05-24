@@ -28,15 +28,33 @@ BEGIN;
 -- Pre-flight helper checks (typed errors on missing dependencies).
 -- ===========================================================================
 DO $gate4b_rpc_pre$
+DECLARE
+  v_oid       oid;
+  v_argnames  text[];
+  v_argtypes  oidvector;
 BEGIN
   -- Gate 1 explicit-arg membership helper (used inside RPC bodies because
-  -- service_role bypasses auth.uid()).
-  IF to_regprocedure('private._internal_is_workspace_member(uuid, uuid)') IS NULL THEN
+  -- service_role bypasses auth.uid()). Assert by oid AND by name+order so a
+  -- silent reorder of (uuid, uuid) arguments cannot drift past this check.
+  v_oid := to_regprocedure('private._internal_is_workspace_member(uuid, uuid)');
+  IF v_oid IS NULL THEN
     RAISE EXCEPTION 'gate4b.helper_missing: private._internal_is_workspace_member(uuid, uuid) is required';
+  END IF;
+  SELECT proargnames, proargtypes INTO v_argnames, v_argtypes
+    FROM pg_proc WHERE oid = v_oid;
+  IF v_argnames IS NULL
+     OR array_length(v_argnames, 1) <> 2
+     OR v_argnames[1] NOT IN ('_workspace_id', 'workspace_id')
+     OR v_argnames[2] NOT IN ('_user_id', 'user_id', '_actor_user_id', 'actor_user_id') THEN
+    RAISE EXCEPTION 'gate4b.helper_signature_drift: private._internal_is_workspace_member arg names/order unexpected: %', v_argnames;
   END IF;
   -- RLS-level helper (used by 0074 read predicate; sanity-checked here too).
   IF to_regprocedure('public.current_user_is_workspace_member(uuid)') IS NULL THEN
     RAISE EXCEPTION 'gate4b.helper_missing: public.current_user_is_workspace_member(uuid) is required';
+  END IF;
+  -- Areas table must exist; helper _gate4b_assert_area_active depends on it.
+  IF to_regclass('public.areas') IS NULL THEN
+    RAISE EXCEPTION 'gate4b.table_missing: public.areas must exist before applying the RPC pack';
   END IF;
   -- Properties table must exist.
   IF to_regclass('public.properties') IS NULL THEN
