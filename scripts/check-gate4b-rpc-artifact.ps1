@@ -59,12 +59,33 @@ if ($beginCount -ne 1 -or $commitCount -ne 1 -or $startTxn -ne 0 -or $savepoints
 }
 
 # ---- Function inventory ----
-$wrappers = ([regex]::Matches($code, '(?im)create\s+or\s+replace\s+function\s+public\.server_gate4b_')).Count
-$cores    = ([regex]::Matches($code, '(?im)create\s+or\s+replace\s+function\s+private\._internal_gate4b_')).Count
-$helpers  = ([regex]::Matches($code, '(?im)create\s+or\s+replace\s+function\s+private\._gate4b_')).Count
+# Robust line-by-line counter. PS 5.1's [regex]::Matches on the large
+# multi-line UTF-8 string was returning 0 against the actual artifact for
+# the multi-token CREATE patterns, even though the same patterns match in
+# .NET regex testers and in Python. Switch to a per-line scan after
+# stripping line comments. Every CREATE OR REPLACE FUNCTION declaration in
+# 0077 lives on a single line (schema-qualified name and the opening
+# parameter paren are on the same physical line), so per-line matching is
+# sufficient and unambiguous. Classify by schema + name prefix; the helper
+# branch is checked LAST so that _internal_gate4b_* is not double-counted.
+$wrappers = 0
+$cores    = 0
+$helpers  = 0
+$rxCreate = [regex]'^\s*CREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)'
+foreach ($rawLine in (Get-Content -LiteralPath $OutPath)) {
+  # Strip line comments so commented-out CREATEs do not count.
+  $line = ($rawLine -replace '--.*$','')
+  $m = $rxCreate.Match($line)
+  if (-not $m.Success) { continue }
+  $schema = $m.Groups[2].Value
+  $name   = $m.Groups[3].Value
+  if ($schema -ieq 'public'  -and $name -like 'server_gate4b_*')    { $wrappers++; continue }
+  if ($schema -ieq 'private' -and $name -like '_internal_gate4b_*') { $cores++;    continue }
+  if ($schema -ieq 'private' -and $name -like '_gate4b_*')          { $helpers++;  continue }
+}
 Write-Host "wrappers=$wrappers (expect 7)"
 Write-Host "cores=$cores (expect 7)"
-Write-Host "helpers=$helpers (verified against actual SQL; expect 10 with area helper)"
+Write-Host "helpers=$helpers (expect 10)"
 if ($wrappers -ne 7) { Write-Error 'FAIL: expected 7 public.server_gate4b_* wrappers.'; exit 3 }
 if ($cores    -ne 7) { Write-Error 'FAIL: expected 7 private._internal_gate4b_* cores.'; exit 3 }
 if ($helpers  -ne 10) {
