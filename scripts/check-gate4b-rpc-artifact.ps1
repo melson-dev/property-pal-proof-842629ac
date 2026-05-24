@@ -133,10 +133,16 @@ $body = if ($invIdx -gt 0) { $code.Substring(0, $invIdx) } else { $code }
 
 $authUid  = ([regex]::Matches($body, '(?i)auth\.uid\s*\(')).Count
 $appEvIns = ([regex]::Matches($body, '(?is)insert\s+into\s+public\.app_events')).Count
+$curUser  = ([regex]::Matches($body, '(?i)public\.current_user_')).Count
+$curMem   = ([regex]::Matches($body, '(?i)current_user_is_workspace_member')).Count
 Write-Host "auth.uid() in RPC bodies: $authUid (expect 0)"
 Write-Host "insert into public.app_events in RPC bodies: $appEvIns (expect 0)"
+Write-Host "public.current_user_* in RPC bodies: $curUser (expect 0)"
+Write-Host "current_user_is_workspace_member in RPC bodies: $curMem (expect 0)"
 if ($authUid -ne 0) { Write-Error 'FAIL: auth.uid() must not appear in RPC bodies.'; exit 5 }
 if ($appEvIns -ne 0) { Write-Error 'FAIL: RPC must not insert into public.app_events.'; exit 5 }
+if ($curUser -ne 0) { Write-Error 'FAIL: RPC bodies must not call public.current_user_* helpers; pass _actor_user_id instead.'; exit 5 }
+if ($curMem -ne 0) { Write-Error 'FAIL: RPC bodies must not call current_user_is_workspace_member; use private._internal_is_workspace_member with explicit args.'; exit 5 }
 
 # ---- Grant posture (text-level) ----
 # Every wrapper must have a REVOKE ... FROM PUBLIC, anon, authenticated AND
