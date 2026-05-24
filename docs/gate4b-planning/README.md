@@ -73,7 +73,7 @@ v4 applies Codex's "approve with changes" verdict on v3:
    - `created_at`, `updated_at`
 3. **No join tables in Gate 4B v1.**
    - `property_type`, `room_count`, `building_age_bucket` are direct FK columns with category-validation triggers (§3). Generic `property_vocab_<category>` joins are NOT created.
-   - No `property_features` / amenities table (deferred — §2 deferred list).
+   - No property↔`feature_tag` join / amenities table (deferred — §2 deferred list).
 4. Soft delete / trash / restore (Gate 3 pattern, `purge_after = now() + 30d`).
 5. RPCs (service-role-only, return DTOs only — **no event emission inside SQL**):
    - `server_gate4b_property_create` — see §5 for explicit signature.
