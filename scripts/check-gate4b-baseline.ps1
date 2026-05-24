@@ -97,6 +97,20 @@ function Run-Check {
   Write-Host "OK: $Label ($($rows.Count) row(s))"
 }
 
+function Run-Info {
+  param(
+    [Parameter(Mandatory=$true)][string]$Label,
+    [Parameter(Mandatory=$true)][string]$Sql
+  )
+  Write-Host ''
+  Write-Host "== $Label =="
+  $out = & psql "$env:DB_URL" -X -q -A -t -F ' | ' -v ON_ERROR_STOP=1 -c $Sql
+  if ($LASTEXITCODE -ne 0) { Write-Error "psql failed: $Label"; exit $LASTEXITCODE }
+  $rows = @($out | Where-Object { $_ -and $_.Trim().Length -gt 0 })
+  foreach ($l in $rows) { Write-Host "  $l" }
+  Write-Host "INFO: $Label ($($rows.Count) row(s))"
+}
+
 # 1) vocabulary_terms_category_chk includes property_status
 $sql1 = "select 1 from pg_constraint c
   join pg_class t on t.oid=c.conrelid
