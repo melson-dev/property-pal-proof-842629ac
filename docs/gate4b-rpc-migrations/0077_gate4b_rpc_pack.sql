@@ -440,26 +440,45 @@ BEGIN
   IF 'total_floors'           = ANY(_clear_fields) AND _row.total_floors           IS NOT NULL THEN _row.total_floors           := NULL; _changed := _changed || 'total_floors';           END IF;
   IF 'owner_contact_id'       = ANY(_clear_fields) AND _row.owner_contact_id       IS NOT NULL THEN _row.owner_contact_id       := NULL; _changed := _changed || 'owner_contact_id';       END IF;
 
-  -- Apply non-null updates only when value differs.
-  IF _title                 IS NOT NULL AND btrim(_title)         IS DISTINCT FROM _row.title                THEN _row.title                := btrim(_title);         _changed := _changed || 'title';                END IF;
-  IF _op_type               IS NOT NULL AND _op_type              IS DISTINCT FROM _row.op_type              THEN _row.op_type              := _op_type;              _changed := _changed || 'op_type';              END IF;
-  IF _currency_code         IS NOT NULL AND _currency_code        IS DISTINCT FROM _row.currency_code        THEN _row.currency_code        := _currency_code;        _changed := _changed || 'currency_code';        END IF;
-  IF _price                 IS NOT NULL AND _price                IS DISTINCT FROM _row.price                THEN _row.price                := _price;                _changed := _changed || 'price';                END IF;
-  IF _property_type_term_id IS NOT NULL AND _property_type_term_id IS DISTINCT FROM _row.property_type_term_id THEN _row.property_type_term_id := _property_type_term_id; _changed := _changed || 'property_type_term_id'; END IF;
-  IF _room_count_term_id    IS NOT NULL AND _room_count_term_id   IS DISTINCT FROM _row.room_count_term_id   THEN _row.room_count_term_id   := _room_count_term_id;   _changed := _changed || 'room_count_term_id';   END IF;
-  IF _building_age_term_id  IS NOT NULL AND _building_age_term_id IS DISTINCT FROM _row.building_age_term_id THEN _row.building_age_term_id := _building_age_term_id; _changed := _changed || 'building_age_term_id'; END IF;
-  IF _area_id               IS NOT NULL AND _area_id              IS DISTINCT FROM _row.area_id              THEN _row.area_id              := _area_id;              _changed := _changed || 'area_id';              END IF;
-  IF _address_text          IS NOT NULL AND _address_text         IS DISTINCT FROM _row.address_text         THEN _row.address_text         := _address_text;         _changed := _changed || 'address_text';         END IF;
-  IF _gross_sqm             IS NOT NULL AND _gross_sqm            IS DISTINCT FROM _row.gross_sqm            THEN _row.gross_sqm            := _gross_sqm;            _changed := _changed || 'gross_sqm';            END IF;
-  IF _net_sqm               IS NOT NULL AND _net_sqm              IS DISTINCT FROM _row.net_sqm              THEN _row.net_sqm              := _net_sqm;              _changed := _changed || 'net_sqm';              END IF;
-  IF _floor                 IS NOT NULL AND _floor                IS DISTINCT FROM _row.floor                THEN _row.floor                := _floor;                _changed := _changed || 'floor';                END IF;
-  IF _floor_label           IS NOT NULL AND _floor_label          IS DISTINCT FROM _row.floor_label          THEN _row.floor_label          := _floor_label;          _changed := _changed || 'floor_label';          END IF;
-  IF _total_floors          IS NOT NULL AND _total_floors         IS DISTINCT FROM _row.total_floors         THEN _row.total_floors         := _total_floors;         _changed := _changed || 'total_floors';         END IF;
-  IF _owner_contact_id      IS NOT NULL AND _owner_contact_id     IS DISTINCT FROM _row.owner_contact_id     THEN _row.owner_contact_id     := _owner_contact_id;     _changed := _changed || 'owner_contact_id';     END IF;
+  -- Title: trim, reject empty / oversize, then compare normalized.
+  IF _title IS NOT NULL THEN
+    IF length(btrim(_title)) = 0 THEN
+      PERFORM private._gate4b_raise('title_required');
+    END IF;
+    IF length(btrim(_title)) > 200 THEN
+      PERFORM private._gate4b_raise('title_too_long');
+    END IF;
+  END IF;
+
+  -- Apply non-null updates only when value differs. Normalize whitespace on
+  -- text fields (title / address_text / floor_label) before compare so
+  -- whitespace-only edits do not produce a false `changed_fields` entry or
+  -- bump updated_at.
+  IF _title                 IS NOT NULL AND btrim(_title)                              IS DISTINCT FROM _row.title                THEN _row.title                := btrim(_title);                              _changed := _changed || 'title';                END IF;
+  IF _op_type               IS NOT NULL AND _op_type                                   IS DISTINCT FROM _row.op_type              THEN _row.op_type              := _op_type;                                   _changed := _changed || 'op_type';              END IF;
+  IF _currency_code         IS NOT NULL AND _currency_code                             IS DISTINCT FROM _row.currency_code        THEN _row.currency_code        := _currency_code;                             _changed := _changed || 'currency_code';        END IF;
+  IF _price                 IS NOT NULL AND _price                                     IS DISTINCT FROM _row.price                THEN _row.price                := _price;                                     _changed := _changed || 'price';                END IF;
+  IF _property_type_term_id IS NOT NULL AND _property_type_term_id                     IS DISTINCT FROM _row.property_type_term_id THEN _row.property_type_term_id := _property_type_term_id;                     _changed := _changed || 'property_type_term_id'; END IF;
+  IF _room_count_term_id    IS NOT NULL AND _room_count_term_id                        IS DISTINCT FROM _row.room_count_term_id   THEN _row.room_count_term_id   := _room_count_term_id;                        _changed := _changed || 'room_count_term_id';   END IF;
+  IF _building_age_term_id  IS NOT NULL AND _building_age_term_id                      IS DISTINCT FROM _row.building_age_term_id THEN _row.building_age_term_id := _building_age_term_id;                      _changed := _changed || 'building_age_term_id'; END IF;
+  IF _area_id               IS NOT NULL AND _area_id                                   IS DISTINCT FROM _row.area_id              THEN _row.area_id              := _area_id;                                   _changed := _changed || 'area_id';              END IF;
+  IF _address_text          IS NOT NULL AND NULLIF(btrim(_address_text), '')           IS DISTINCT FROM _row.address_text         THEN _row.address_text         := NULLIF(btrim(_address_text), '');           _changed := _changed || 'address_text';         END IF;
+  IF _gross_sqm             IS NOT NULL AND _gross_sqm                                 IS DISTINCT FROM _row.gross_sqm            THEN _row.gross_sqm            := _gross_sqm;                                 _changed := _changed || 'gross_sqm';            END IF;
+  IF _net_sqm               IS NOT NULL AND _net_sqm                                   IS DISTINCT FROM _row.net_sqm              THEN _row.net_sqm              := _net_sqm;                                   _changed := _changed || 'net_sqm';              END IF;
+  IF _floor                 IS NOT NULL AND _floor                                     IS DISTINCT FROM _row.floor                THEN _row.floor                := _floor;                                     _changed := _changed || 'floor';                END IF;
+  IF _floor_label           IS NOT NULL AND NULLIF(btrim(_floor_label), '')            IS DISTINCT FROM _row.floor_label          THEN _row.floor_label          := NULLIF(btrim(_floor_label), '');            _changed := _changed || 'floor_label';          END IF;
+  IF _total_floors          IS NOT NULL AND _total_floors                              IS DISTINCT FROM _row.total_floors         THEN _row.total_floors         := _total_floors;                              _changed := _changed || 'total_floors';         END IF;
+  IF _owner_contact_id      IS NOT NULL AND _owner_contact_id                          IS DISTINCT FROM _row.owner_contact_id     THEN _row.owner_contact_id     := _owner_contact_id;                          _changed := _changed || 'owner_contact_id';     END IF;
 
   -- If owner_contact_id changed to a non-null value, re-validate it.
   IF 'owner_contact_id' = ANY(_changed) AND _row.owner_contact_id IS NOT NULL THEN
     PERFORM private._gate4b_assert_owner_contact(_row.workspace_id, _row.owner_contact_id);
+  END IF;
+
+  -- If area_id was assigned (changed to non-null), confirm it still exists
+  -- and is not soft-deleted. NULL clears are skipped (area_id is optional).
+  IF 'area_id' = ANY(_changed) AND _row.area_id IS NOT NULL THEN
+    PERFORM private._gate4b_assert_area_active(_row.area_id);
   END IF;
 
   -- Re-validate numeric/sqm/floor invariants on the final row.
