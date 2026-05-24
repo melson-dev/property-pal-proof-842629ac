@@ -44,29 +44,74 @@ where n.nspname='private' and p.proname like '\_gate4b\_%' escape '\'
 Write-Host "private._gate4b_* helper count: $helpers (expected 10)"
 if ($helpers -ne 10) { Write-Error 'Expected 10 private helpers.'; exit 2 }
 
-# 4) SECURITY DEFINER + empty search_path on all Gate 4B fns
-$bad = Invoke-Psql @"
+# 4a) Empty search_path on EVERY Gate 4B fn (definer or not).
+# Catalog rows store search_path setting either as "search_path=" (empty),
+# "search_path=""""" (double-quoted empty), or "search_path=''" (single-quoted
+# empty). Accept any of those; reject any entry that mentions public/private.
+$badSP = Invoke-Psql @"
+with fns as (
+  select n.nspname, p.proname, coalesce(p.proconfig, '{}'::text[]) as cfg
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where (n.nspname='public'  and p.proname like 'server_gate4b_%')
+     or (n.nspname='private' and p.proname like '\_gate4b\_%' escape '\')
+)
+select nspname || '.' || proname
+from fns
+where not exists (
+  select 1 from unnest(cfg) c
+  where c in ('search_path=', 'search_path=""', 'search_path=''''')
+)
+or exists (
+  select 1 from unnest(cfg) c
+  where c like 'search_path=%' and (c ilike '%public%' or c ilike '%private%')
+)
+"@
+if ($badSP) { Write-Error "Gate 4B functions with non-empty / unsafe search_path:`n$badSP"; exit 3 }
+Write-Host 'OK: every Gate 4B function has empty search_path (no public/private).'
+
+# 4b) SECURITY DEFINER required on all wrappers, all cores, and the
+# definer-intent helpers only. These 4 helpers are intentionally NOT
+# SECURITY DEFINER (pure/utility) and must not be flagged:
+#   _gate4b_raise, _gate4b_is_approved_status_slug,
+#   _gate4b_safe_status_slug, _gate4b_validate_data
+$badDef = Invoke-Psql @"
 select n.nspname || '.' || p.proname
 from pg_proc p
 join pg_namespace n on n.oid = p.pronamespace
 where (
-   (n.nspname='public'  and p.proname like 'server_gate4b_%') or
-   (n.nspname='private' and p.proname like '\_gate4b\_%' escape '\')
+   (n.nspname='public'  and p.proname like 'server_gate4b_%')
+   or (n.nspname='private' and p.proname like '\_internal\_gate4b\_%' escape '\')
+   or (n.nspname='private' and p.proname like '\_gate4b\_%' escape '\'
+       and p.proname not in (
+         '_gate4b_raise',
+         '_gate4b_is_approved_status_slug',
+         '_gate4b_safe_status_slug',
+         '_gate4b_validate_data'
+       )
+       and p.proname not like '\_internal\_gate4b\_%' escape '\')
 )
-and (
-  not p.prosecdef
-  or not exists (
-    select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) cfg
-    where cfg ~ '^search_path=(|""""|'''')`$'
-  )
-  or exists (
-    select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) cfg
-    where cfg like 'search_path=%' and (cfg ~* 'public' or cfg ~* 'private')
-  )
+and not p.prosecdef
+"@
+if ($badDef) { Write-Error "Functions missing required SECURITY DEFINER:`n$badDef"; exit 3 }
+Write-Host 'OK: all wrappers, cores, and definer-intent helpers are SECURITY DEFINER.'
+
+# 4c) Confirm the 4 non-definer helpers are present and NOT definer.
+$badNonDef = Invoke-Psql @"
+select 'missing:' || s.name
+from (values
+  ('_gate4b_raise'),
+  ('_gate4b_is_approved_status_slug'),
+  ('_gate4b_safe_status_slug'),
+  ('_gate4b_validate_data')
+) s(name)
+where not exists (
+  select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+  where n.nspname='private' and p.proname=s.name and not p.prosecdef
 )
 "@
-if ($bad) { Write-Error "Functions missing SECURITY DEFINER or empty search_path:`n$bad"; exit 3 }
-Write-Host 'OK: All Gate 4B functions are SECURITY DEFINER with empty search_path.'
+if ($badNonDef) { Write-Error "Non-definer helper issues:`n$badNonDef"; exit 3 }
+Write-Host 'OK: 4 non-definer helpers present and correctly non-definer.'
 
 # 5) Wrapper EXECUTE: service_role only
 $leak = Invoke-Psql @"

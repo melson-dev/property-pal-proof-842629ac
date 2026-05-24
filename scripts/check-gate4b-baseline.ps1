@@ -42,7 +42,7 @@ foreach ($rel in $Expected) {
 }
 
 Write-Host ''
-Write-Host '== Static: no RPC wrappers leaked into baseline pack =='
+Write-Host '== Static: no RPC wrappers/cores/helpers leaked into baseline pack =='
 foreach ($rel in $Expected) {
   if ($rel -like '*.md') { continue }
   $abs = Join-Path $RepoRoot $rel
@@ -54,8 +54,11 @@ foreach ($rel in $Expected) {
   if ($clean -match '(?i)create\s+or\s+replace\s+function\s+private\._internal_gate4b_') {
     Write-Error "FAIL: $rel contains a private._internal_gate4b_* core (must live in 0077)."; exit 1
   }
+  if ($clean -match '(?i)create\s+or\s+replace\s+function\s+private\._gate4b_') {
+    Write-Error "FAIL: $rel contains a private._gate4b_* helper (must live in 0077)."; exit 1
+  }
 }
-Write-Host '  OK no RPC wrapper/core definitions in baseline files'
+Write-Host '  OK no RPC wrapper/core/helper definitions in baseline files'
 
 # ---------- Phase 2: live DB checks (optional) ----------
 
@@ -234,6 +237,18 @@ $sql16 = "select p.proname from pg_proc p
   join pg_namespace n on n.oid=p.pronamespace
  where n.nspname='public' and p.proname like 'server_gate4b_%';"
 Run-Check 'No Gate 4B RPC wrappers present yet (baseline only)' $sql16 -ExpectedExactRows 0
+
+# 17) No Gate 4B private cores present yet
+$sql17 = "select p.proname from pg_proc p
+  join pg_namespace n on n.oid=p.pronamespace
+ where n.nspname='private' and p.proname like '\_internal\_gate4b\_%' escape '\';"
+Run-Check 'No Gate 4B private cores present yet (baseline only)' $sql17 -ExpectedExactRows 0
+
+# 18) No Gate 4B private helpers present yet
+$sql18 = "select p.proname from pg_proc p
+  join pg_namespace n on n.oid=p.pronamespace
+ where n.nspname='private' and p.proname like '\_gate4b\_%' escape '\';"
+Run-Check 'No Gate 4B private helpers present yet (baseline only)' $sql18 -ExpectedExactRows 0
 
 Write-Host ''
 Write-Host 'Gate 4B baseline verification completed successfully.'
