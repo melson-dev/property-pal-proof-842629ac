@@ -27,12 +27,7 @@ Fixed by replacing every `_changed := _changed || '<name>'` with
 `_changed := array_append(_changed, '<name>')` (scalar `text` overload,
 unambiguous).
 
-Affected field names: `price`, `property_type_term_id`, `room_count_term_id`,
-`building_age_term_id`, `area_id`, `address_text`, `gross_sqm`, `net_sqm`,
-`floor`, `floor_label`, `total_floors`, `owner_contact_id`, `title`,
-`op_type`, `currency_code` (16 sites total: 12 clear + 15 set, but
-`title`/`op_type`/`currency_code` only appear on the set side; `price`
-and 10 others appear in both branches).
+Affected append sites: 27 total: 12 clear-path appends plus 15 set/update-path appends.
 
 ### Finding B — `service_role` missing INSERT/USAGE on `app_events`
 
@@ -94,17 +89,21 @@ Created (forward-only correctives for the already-applied proof DB):
    — single `BEGIN; ... COMMIT;` migration that:
      * preflight-asserts `public.app_events` exists and its id sequence is
        still `public.app_events_id_seq`;
-     * `GRANT INSERT ON TABLE public.app_events TO service_role`;
-     * `GRANT USAGE ON SEQUENCE public.app_events_id_seq TO service_role`;
-     * defensively `REVOKE SELECT/UPDATE/DELETE/TRUNCATE/REFERENCES/TRIGGER
-       FROM service_role` (INSERT-only contract);
-     * re-asserts `REVOKE ALL ... FROM anon, authenticated` and
-       `GRANT SELECT ... TO authenticated`;
-     * invariants `DO` block asserts:
-       - service_role has `INSERT` on `public.app_events`,
-       - service_role has `USAGE` on `public.app_events_id_seq`,
-       - authenticated still has `SELECT`,
-       - anon has zero grants.
+     * Table grants: revoke all from anon/authenticated/PUBLIC; grant
+       SELECT to authenticated; grant INSERT to service_role.
+     * Sequence grants: revoke all from anon/authenticated/PUBLIC; grant
+       USAGE to service_role.
+     * No service_role SELECT on table or sequence.
+     * Invariants `DO` block uses catalog ACL via `aclexplode` against
+       `pg_class.relacl` (including `grantee = 0` for the PUBLIC pseudo-role)
+       and asserts:
+       - service_role has INSERT on `public.app_events`,
+       - service_role does not have table SELECT/UPDATE/DELETE/TRUNCATE/REFERENCES/TRIGGER/MAINTAIN,
+       - authenticated has table SELECT only,
+       - anon and PUBLIC have no table privileges,
+       - service_role has USAGE on `public.app_events_id_seq`,
+       - service_role does not have sequence SELECT/UPDATE,
+       - anon, authenticated, and PUBLIC have no sequence privileges.
 
 ## Code change required in `src/lib/app-events.server.ts`?
 
