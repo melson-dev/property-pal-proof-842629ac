@@ -60,7 +60,7 @@ select nspname || '.' || proname
 from fns
 where not exists (
   select 1 from unnest(cfg) c
-  where c in ('search_path=', 'search_path=""', 'search_path=''''')
+  where c ~ '^search_path=(|""""|'''')`$'
 )
 or exists (
   select 1 from unnest(cfg) c
