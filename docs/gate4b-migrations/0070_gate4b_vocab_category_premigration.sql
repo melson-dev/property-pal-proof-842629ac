@@ -163,7 +163,7 @@ BEGIN
     RAISE EXCEPTION 'gate4b.vocab_category_check_post_drift: post-apply CHECK missing categories: %; def=%',
       v_missing, v_def;
   END IF;
-END
+END;
 $gate4b_vocab_post$;
 
 COMMIT;
