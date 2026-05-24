@@ -250,20 +250,77 @@ if ($hitsCurMem.Count -ne 0) {
 # Every wrapper must have a REVOKE ... FROM PUBLIC, anon, authenticated AND
 # a GRANT EXECUTE ... TO service_role line. Spot-check counts.
 $revokeLines = ([regex]::Matches($code, '(?im)^\s*REVOKE\s+ALL\s+ON\s+FUNCTION\s+public\.server_gate4b_')).Count
-$grantLines  = ([regex]::Matches($code, '(?im)^\s*GRANT\s+EXECUTE\s+ON\s+FUNCTION\s+public\.server_gate4b_.+TO\s+service_role\s*;')).Count
 Write-Host "REVOKE ALL ON public.server_gate4b_* lines: $revokeLines (expect >= 7)"
-Write-Host "GRANT EXECUTE ... TO service_role lines: $grantLines (expect >= 7)"
 if ($revokeLines -lt 7) { Write-Error 'FAIL: missing REVOKE lines on public wrappers.'; exit 6 }
-if ($grantLines  -lt 7) { Write-Error 'FAIL: missing GRANT EXECUTE TO service_role lines on public wrappers.'; exit 6 }
 
-# Forbid any GRANT EXECUTE on public.server_gate4b_* to anon/authenticated/PUBLIC.
-$leaky = ([regex]::Matches($code, '(?im)^\s*GRANT\s+EXECUTE\s+ON\s+FUNCTION\s+public\.server_gate4b_.+TO\s+(public|anon|authenticated)\b')).Count
-if ($leaky -ne 0) { Write-Error 'FAIL: a wrapper GRANTs EXECUTE to PUBLIC/anon/authenticated.'; exit 6 }
-Write-Host 'OK: no EXECUTE leak to PUBLIC/anon/authenticated in SQL text.'
+# Per-wrapper GRANT/REVOKE validation using STATEMENT-level parsing.
+# Previous line-anchored regex required `TO service_role;` on the same physical
+# line as `GRANT EXECUTE ON FUNCTION public.server_gate4b_...(`, which misses
+# multi-line GRANT statements (e.g. server_gate4b_property_create and
+# server_gate4b_property_update have parameter signatures spanning several
+# lines, so `TO service_role;` lands on a later line). Split the (comment-
+# stripped) SQL on semicolons and inspect each statement as a unit.
+$wrapperNames = @(
+  'server_gate4b_property_create',
+  'server_gate4b_property_update',
+  'server_gate4b_property_set_status',
+  'server_gate4b_property_set_visibility',
+  'server_gate4b_property_trash',
+  'server_gate4b_property_restore',
+  'server_gate4b_property_default_list'
+)
 
-# Forbid any GRANT EXECUTE on private._* to client roles.
-$privLeak = ([regex]::Matches($code, '(?im)^\s*GRANT\s+EXECUTE\s+ON\s+FUNCTION\s+private\._.+TO\s+(public|anon|authenticated)\b')).Count
-if ($privLeak -ne 0) { Write-Error 'FAIL: a private._* helper/core GRANTs EXECUTE to a client role.'; exit 6 }
+# Statements: split $code (comments already stripped) on ';' and trim.
+$statements = $code -split ';'
+
+$missingRevoke = New-Object System.Collections.ArrayList
+$missingGrant  = New-Object System.Collections.ArrayList
+$leakWrappers  = New-Object System.Collections.ArrayList
+$totalGrantSr  = 0
+
+foreach ($w in $wrapperNames) {
+  $rxRevoke = [regex]("(?is)\bREVOKE\s+ALL\s+ON\s+FUNCTION\s+public\." + [regex]::Escape($w) + "\s*\(.*?FROM\b.*?\b(PUBLIC|anon|authenticated)\b")
+  $rxGrantSr = [regex]("(?is)\bGRANT\s+EXECUTE\s+ON\s+FUNCTION\s+public\." + [regex]::Escape($w) + "\s*\(.*?\bTO\s+service_role\b")
+  $rxGrantLeak = [regex]("(?is)\bGRANT\s+EXECUTE\s+ON\s+FUNCTION\s+public\." + [regex]::Escape($w) + "\s*\(.*?\bTO\s+(PUBLIC|anon|authenticated)\b")
+
+  $hasRevoke = $false
+  $hasGrantSr = $false
+  $hasLeak = $false
+  foreach ($stmt in $statements) {
+    if (-not $hasRevoke   -and $rxRevoke.IsMatch($stmt))   { $hasRevoke = $true }
+    if (-not $hasGrantSr  -and $rxGrantSr.IsMatch($stmt))  { $hasGrantSr = $true; $totalGrantSr++ }
+    if (-not $hasLeak     -and $rxGrantLeak.IsMatch($stmt)) { $hasLeak = $true }
+  }
+  if (-not $hasRevoke)  { [void]$missingRevoke.Add($w) }
+  if (-not $hasGrantSr) { [void]$missingGrant.Add($w) }
+  if ($hasLeak)         { [void]$leakWrappers.Add($w) }
+}
+
+Write-Host "GRANT EXECUTE ... TO service_role statements (per wrapper): $totalGrantSr (expect 7)"
+if ($missingRevoke.Count -gt 0) {
+  Write-Error ('FAIL: wrappers missing REVOKE ... FROM PUBLIC/anon/authenticated: ' + ($missingRevoke -join ', '))
+  exit 6
+}
+if ($missingGrant.Count -gt 0) {
+  Write-Error ('FAIL: wrappers missing GRANT EXECUTE ... TO service_role: ' + ($missingGrant -join ', '))
+  exit 6
+}
+if ($leakWrappers.Count -gt 0) {
+  Write-Error ('FAIL: wrappers GRANT EXECUTE to PUBLIC/anon/authenticated: ' + ($leakWrappers -join ', '))
+  exit 6
+}
+Write-Host 'OK: every public wrapper has REVOKE and GRANT EXECUTE TO service_role; no EXECUTE leak to client roles.'
+
+# Forbid any GRANT EXECUTE on private._* to client roles (statement-level).
+$privLeak = New-Object System.Collections.ArrayList
+$rxPrivLeak = [regex]'(?is)\bGRANT\s+EXECUTE\s+ON\s+FUNCTION\s+private\._[^;()]*\([^;]*?\bTO\s+(PUBLIC|anon|authenticated)\b'
+foreach ($stmt in $statements) {
+  if ($rxPrivLeak.IsMatch($stmt)) { [void]$privLeak.Add($stmt.Trim().Substring(0,[Math]::Min(80,$stmt.Trim().Length))) }
+}
+if ($privLeak.Count -gt 0) {
+  Write-Error ('FAIL: private._* helper/core GRANTs EXECUTE to a client role in: ' + ($privLeak -join ' | '))
+  exit 6
+}
 Write-Host 'OK: no EXECUTE leak on private._* helpers/cores.'
 
 # ---- Invariants section present ----
