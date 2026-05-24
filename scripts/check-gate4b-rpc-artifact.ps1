@@ -73,18 +73,56 @@ if ($helpers  -ne 10) {
 }
 
 # ---- SECURITY DEFINER + search_path ----
+# Not every helper is SECURITY DEFINER. The following 4 helpers are
+# intentionally NOT definer (pure/utility, no privileged catalog reads):
+#   - private._gate4b_raise
+#   - private._gate4b_is_approved_status_slug
+#   - private._gate4b_safe_status_slug
+#   - private._gate4b_validate_data
+# All 7 wrappers, all 7 cores, and the remaining 6 helpers MUST be
+# SECURITY DEFINER. Total expected definer count = 7 + 7 + 6 = 20.
+# All 24 Gate 4B functions (definer or not) MUST set search_path = ''.
+$NonDefinerHelpers = @(
+  '_gate4b_raise',
+  '_gate4b_is_approved_status_slug',
+  '_gate4b_safe_status_slug',
+  '_gate4b_validate_data'
+)
+$expectedDefiner = $wrappers + $cores + ($helpers - $NonDefinerHelpers.Count)
+$totalFns        = $wrappers + $cores + $helpers
+
 $secdef = ([regex]::Matches($code, '(?im)\bsecurity\s+definer\b')).Count
 $setSP  = ([regex]::Matches($code, "(?im)\bset\s+search_path\s*=\s*''")).Count
-Write-Host "SECURITY DEFINER count: $secdef"
-Write-Host "SET search_path = '' count: $setSP"
-if ($secdef -lt ($wrappers + $cores + $helpers)) {
-  Write-Error "FAIL: expected SECURITY DEFINER on every function (>= $($wrappers+$cores+$helpers)), got $secdef."
+Write-Host "SECURITY DEFINER count: $secdef (expect >= $expectedDefiner)"
+Write-Host "SET search_path = '' count: $setSP (expect >= $totalFns)"
+if ($secdef -lt $expectedDefiner) {
+  Write-Error "FAIL: expected at least $expectedDefiner SECURITY DEFINER markers (wrappers + cores + definer helpers), got $secdef."
   exit 4
 }
-if ($setSP -lt $secdef) {
-  Write-Error "FAIL: SET search_path = '' occurrences ($setSP) less than SECURITY DEFINER count ($secdef)."
+if ($setSP -lt $totalFns) {
+  Write-Error "FAIL: SET search_path = '' occurrences ($setSP) less than total Gate 4B function count ($totalFns)."
   exit 4
 }
+
+# Spot-check: each non-definer helper appears as a CREATE OR REPLACE FUNCTION
+# and is NOT followed by SECURITY DEFINER before the next CREATE/end of file.
+foreach ($h in $NonDefinerHelpers) {
+  $pattern = '(?is)create\s+or\s+replace\s+function\s+private\.' + [regex]::Escape($h) + '\b.*?(?=create\s+or\s+replace\s+function|\Z)'
+  $m = [regex]::Match($code, $pattern)
+  if (-not $m.Success) {
+    Write-Error "FAIL: expected non-definer helper private.$h not found."
+    exit 4
+  }
+  if ($m.Value -match '(?i)\bsecurity\s+definer\b') {
+    Write-Error "FAIL: helper private.$h is documented as non-definer but body contains SECURITY DEFINER."
+    exit 4
+  }
+  if ($m.Value -notmatch "(?i)\bset\s+search_path\s*=\s*''") {
+    Write-Error "FAIL: non-definer helper private.$h is missing SET search_path = ''."
+    exit 4
+  }
+}
+Write-Host "OK: non-definer helpers verified ($($NonDefinerHelpers.Count))."
 
 # ---- Forbidden tokens inside RPC bodies ----
 # Scope: code outside the §E invariants DO-block, which legitimately MENTIONS
