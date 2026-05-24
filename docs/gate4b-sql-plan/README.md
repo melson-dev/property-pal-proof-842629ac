@@ -208,23 +208,36 @@ not applied. Stop here.
 
 ## 7. Apply blockers (post-authoring)
 
-Gate 4B SQL files (`0070`–`0077`) are authored review-only. Apply remains
-**blocked** until the Gate 4B tooling scripts ship:
+Gate 4B SQL files (`0070`–`0077`) are authored review-only. The Gate 4B
+tooling scripts are authored (not yet run):
 
-- `scripts/check-gate4b-baseline.ps1` — verifies `0070`–`0075` post-apply
-  shape (CHECK contents, seed rows, RLS policies, grants).
-- `scripts/check-gate4b-rpc-artifact.ps1` — file-hash + signature
-  inventory for the consolidated `0077` artifact.
-- `scripts/check-gate4b-rpc.ps1` — live catalog check (wrapper /
-  core / helper presence, search_path, security_definer, grants).
-- `scripts/replay-gate4b-baseline.ps1` — idempotent replay of the
-  baseline pack against a scratch DB.
-- `scripts/replay-gate4b-rpc.ps1` — idempotent replay of the RPC pack
-  as one atomic transaction.
-- `scripts/check-grants-global.ps1` extension or per-gate audit run to
-  cover the new `public.server_gate4b_*` surface area.
+- `scripts/check-gate4b-baseline.ps1` — static file/order checks always;
+  live post-apply shape checks when `$env:DB_URL` is set (CHECK contents,
+  status seed slugs, RLS policies, grants, indexes, triggers, app_events
+  CHECK, stale-verb absence, no RPC wrappers yet).
+- `scripts/check-gate4b-rpc-artifact.ps1` — SHA-256, size/line count,
+  single outer BEGIN/COMMIT, no SAVEPOINT/START TRANSACTION,
+  function-inventory (7 wrappers / 7 cores / 10 helpers), SECURITY
+  DEFINER + empty `search_path`, no `auth.uid()` / no app_events INSERT
+  in bodies, REVOKE/GRANT EXECUTE posture (service_role only),
+  invariants section present.
+- `scripts/check-gate4b-rpc.ps1` — live catalog: wrapper count = 7,
+  core count = 7, helper count = 10, SECURITY DEFINER + empty
+  search_path, wrapper EXECUTE service_role only, no PUBLIC/anon/auth
+  EXECUTE on wrappers, private cores/helpers ungranted, no forbidden
+  tokens in `pg_proc.prosrc`, `default_list` present, create signature
+  declares `_workspace_id`, active status seed, properties table, no
+  unsafe direct table grants, app_events CHECK has all 6 canonical
+  `property.*` names.
+- `scripts/replay-gate4b-baseline.ps1` — file-by-file replay of
+  `0070`–`0075` with `psql -v ON_ERROR_STOP=1 --single-transaction`.
+  Refuses without `$env:DB_URL`. Does NOT apply the RPC pack.
+- `scripts/replay-gate4b-rpc.ps1` — runs the artifact checker first;
+  refuses to apply on failure. Applies `0077` as one atomic transaction
+  via `psql -f` (artifact owns its outer BEGIN/COMMIT).
+- `scripts/check-grants-global.ps1` (existing) — global grant audit
+  covers the new `public.server_gate4b_*` surface after apply.
 
-The scripts mirror the Gate 4A tooling (`scripts/check-gate4a-*.ps1`,
-`scripts/replay-gate4a-*.ps1`). Authoring them is the next gate of
-work; they are not in this patch's scope. No `supabase/migrations/`
-copy and no `psql` apply may run before all six scripts exist and pass.
+Apply remains blocked until the scripts are exercised against a proof DB
+(preferably scratch) and pass. No `supabase/migrations/` copy and no
+`psql` apply may run before all checks are green.
