@@ -42,7 +42,7 @@ foreach ($rel in $Expected) {
 }
 
 Write-Host ''
-Write-Host '== Static: no RPC wrappers leaked into baseline pack =='
+Write-Host '== Static: no RPC wrappers/cores/helpers leaked into baseline pack =='
 foreach ($rel in $Expected) {
   if ($rel -like '*.md') { continue }
   $abs = Join-Path $RepoRoot $rel
@@ -54,8 +54,11 @@ foreach ($rel in $Expected) {
   if ($clean -match '(?i)create\s+or\s+replace\s+function\s+private\._internal_gate4b_') {
     Write-Error "FAIL: $rel contains a private._internal_gate4b_* core (must live in 0077)."; exit 1
   }
+  if ($clean -match '(?i)create\s+or\s+replace\s+function\s+private\._gate4b_') {
+    Write-Error "FAIL: $rel contains a private._gate4b_* helper (must live in 0077)."; exit 1
+  }
 }
-Write-Host '  OK no RPC wrapper/core definitions in baseline files'
+Write-Host '  OK no RPC wrapper/core/helper definitions in baseline files'
 
 # ---------- Phase 2: live DB checks (optional) ----------
 
