@@ -238,5 +238,17 @@ $sql16 = "select p.proname from pg_proc p
  where n.nspname='public' and p.proname like 'server_gate4b_%';"
 Run-Check 'No Gate 4B RPC wrappers present yet (baseline only)' $sql16 -ExpectedExactRows 0
 
+# 17) No Gate 4B private cores present yet
+$sql17 = "select p.proname from pg_proc p
+  join pg_namespace n on n.oid=p.pronamespace
+ where n.nspname='private' and p.proname like '\_internal\_gate4b\_%' escape '\';"
+Run-Check 'No Gate 4B private cores present yet (baseline only)' $sql17 -ExpectedExactRows 0
+
+# 18) No Gate 4B private helpers present yet
+$sql18 = "select p.proname from pg_proc p
+  join pg_namespace n on n.oid=p.pronamespace
+ where n.nspname='private' and p.proname like '\_gate4b\_%' escape '\';"
+Run-Check 'No Gate 4B private helpers present yet (baseline only)' $sql18 -ExpectedExactRows 0
+
 Write-Host ''
 Write-Host 'Gate 4B baseline verification completed successfully.'
