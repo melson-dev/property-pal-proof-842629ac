@@ -193,6 +193,10 @@ raw code to the server-side audit log only (never to the browser).
 | `owner_contact_not_found`        | `OWNER_CONTACT_NOT_FOUND` | `prop.error.owner_contact_not_found` | inline (`owner_contact_id`) |
 | `owner_contact_wrong_workspace`  | `OWNER_CONTACT_WRONG_WORKSPACE` | `prop.error.owner_contact_wrong_workspace` | inline (`owner_contact_id`) |
 | `owner_contact_trashed`          | `OWNER_CONTACT_TRASHED`   | `prop.error.owner_contact_trashed` | inline (`owner_contact_id`) |
+| `area_unknown`                   | `AREA_UNKNOWN`            | `prop.error.area_unknown`         | inline (`area_id`) |
+| `area_inactive`                  | `AREA_INACTIVE`           | `prop.error.area_inactive`        | inline (`area_id`) |
+| `helper_signature_drift`         | `HELPER_SIGNATURE_DRIFT`  | `prop.error.helper_signature_drift` | toast (operator) |
+| `table_missing`                  | `TABLE_MISSING`           | `prop.error.table_missing`        | toast (operator) |
 | `price_negative`                 | `PRICE_NEGATIVE`          | `prop.error.price_negative`       | inline (`price`) |
 | `gross_sqm_negative`             | `GROSS_SQM_NEGATIVE`      | `prop.error.gross_sqm_negative`   | inline (`gross_sqm`) |
 | `net_sqm_negative`               | `NET_SQM_NEGATIVE`        | `prop.error.net_sqm_negative`     | inline (`net_sqm`) |
