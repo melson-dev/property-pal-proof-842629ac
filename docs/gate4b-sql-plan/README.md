@@ -214,7 +214,8 @@ tooling scripts are authored (not yet run):
 - `scripts/check-gate4b-baseline.ps1` — static file/order checks always;
   live post-apply shape checks when `$env:DB_URL` is set (CHECK contents,
   status seed slugs, RLS policies, grants, indexes, triggers, app_events
-  CHECK, stale-verb absence, no RPC wrappers yet).
+  CHECK, stale-verb absence). Optional `-ExpectNoRpc` switch enforces no
+  RPC wrappers/cores/helpers when run before the RPC pack is applied.
 - `scripts/check-gate4b-rpc-artifact.ps1` — SHA-256, size/line count,
   single outer BEGIN/COMMIT, no SAVEPOINT/START TRANSACTION,
   function-inventory (7 wrappers / 7 cores / 10 helpers), SECURITY
