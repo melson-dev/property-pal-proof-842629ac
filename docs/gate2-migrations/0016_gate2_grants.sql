@@ -3,21 +3,23 @@
 -- Consolidated grants/revokes for Gate 2 objects. Defensive: re-apply even if
 -- earlier files already set them, so the final posture is explicit.
 
--- app_events: stricter baseline (Codex). Revoke EVERYTHING from clients,
--- then grant only SELECT to authenticated (RLS still gates which rows).
--- anon has zero privilege on this table.
-revoke all on public.app_events from anon, authenticated;
-grant select on public.app_events to authenticated;
+-- app_events: clients get authenticated SELECT only; writes are server-only.
+REVOKE ALL ON TABLE public.app_events
+  FROM anon, authenticated, PUBLIC;
 
--- service_role writes audit rows via recordEventBestEffort / recordEventStrict
--- in src/lib/app-events.server.ts. It needs INSERT on the table and USAGE on
--- the bigserial id sequence so the default `nextval('app_events_id_seq')`
--- succeeds. SELECT is intentionally NOT granted: the server modules call
--- `.insert(row)` without `.select()`, and the append-only trigger blocks
--- UPDATE/DELETE even for service_role. Sequence name verified via
--- pg_get_serial_sequence('public.app_events','id') = public.app_events_id_seq.
-grant insert on table public.app_events to service_role;
-grant usage on sequence public.app_events_id_seq to service_role;
+GRANT SELECT ON TABLE public.app_events
+  TO authenticated;
+
+-- service_role writes audit rows via recordEventBestEffort / recordEventStrict.
+-- No SELECT is granted because app-events.server.ts uses .insert(row) without .select().
+GRANT INSERT ON TABLE public.app_events
+  TO service_role;
+
+REVOKE ALL ON SEQUENCE public.app_events_id_seq
+  FROM anon, authenticated, PUBLIC;
+
+GRANT USAGE ON SEQUENCE public.app_events_id_seq
+  TO service_role;
 
 -- storage.objects: we intentionally do NOT run
 --   `revoke insert, update, delete on storage.objects from anon, authenticated;`
