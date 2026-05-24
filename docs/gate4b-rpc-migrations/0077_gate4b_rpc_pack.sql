@@ -49,7 +49,7 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'gate4b.status_default_missing: active property_status slug not seeded';
   END IF;
-END
+END;
 $gate4b_rpc_pre$;
 
 -- ===========================================================================
