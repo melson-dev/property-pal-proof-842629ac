@@ -21,7 +21,7 @@ v4 applies Codex's "approve with changes" verdict on v3:
 
 - Gate 1–3 tenancy: `workspace_id` on every row; service-role-only RPC mutation pattern.
 - Solo-first MVP (Gate 4A precedent): UI defaults to `private`, no team/visibility UI in v1.
-- Gate 4-0 vocabulary already applied: `vocabulary_terms`, `areas`, `feature_tags`. Existing
+- Gate 4-0 vocabulary already applied: `vocabulary_terms`, `areas`, `feature_tag`. Existing
   Gate 4-0 categories in `vocabulary_terms_category_chk` include
   `property_type`, `room_count`, `purpose`, `building_age_bucket`,
   `floor_preference`. Gate 4A additionally appended `customer_request_status`.
