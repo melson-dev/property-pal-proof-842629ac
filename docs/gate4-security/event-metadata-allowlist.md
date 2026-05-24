@@ -156,15 +156,33 @@ listed here, it is forbidden.
 | `customer_request.trash`      | `reason` (scrubbed)                                       | |
 | `customer_request.restore`    | (none beyond §2)                                          | |
 
-### 4.3 Properties (Gate 4B)
+### 4.3 Properties (Gate 4B) — v4 canonical
 
-| event_type                       | Additional allowed keys                                                 | Notes |
-|----------------------------------|-------------------------------------------------------------------------|-------|
-| `property.create`                | `op_type`, `property_type`, `area_id`, `currency`, `completeness_score` | **No** price, no malik fields, no `address_text`, no feature ids. |
-| `property.update`                | `changed_field_names`, `completeness_score` (new value)                 | Field names only. |
-| `property.change_visibility`     | `prev_visibility`, `next_visibility`                                    | Must reject `next_visibility='shared'` in Gate 4 (RPC-level check). |
-| `property.trash`                 | `reason` (scrubbed)                                                     | |
-| `property.restore`               | (none beyond §2)                                                        | |
+Canonical past-tense event names (locked by Gate 4B planning v4 §2.7 / §9).
+The stale verbs `property.create`, `property.update`,
+`property.change_visibility`, `property.trash`, `property.restore` are
+**removed** and MUST NOT be used. Metadata is conservative and PII-light.
+
+| event_type                       | Additional allowed keys                         | Notes |
+|----------------------------------|-------------------------------------------------|-------|
+| `property.created`               | (none beyond §2)                                | `subject_id` carries the row. **No** `price`, `address_text`, `area_id`/area names, `owner_contact_id`/owner names, `completeness_score`, raw payloads, row diffs. |
+| `property.updated`               | `changed_field_names`                           | Field **names** only, never values. No row diff, no before/after pair. |
+| `property.status_changed`        | `from_slug`, `to_slug`                          | `property_status` slugs only (`active`/`passive`/`sold`/`rented`/`archived`). |
+| `property.visibility_changed`    | `from`, `to`                                    | Optional event; emitted only when `set_visibility` is called. `visibility` enum only. UI never calls this in v1. |
+| `property.trashed`               | `reason` (scrubbed, trash_reason enum)          | |
+| `property.restored`              | (none beyond §2)                                | |
+
+Explicitly forbidden in any `property.*` metadata (restates §3 for
+emphasis; CHECK + static scan must reject):
+
+- `price`, `currency_code` paired with price, raw monetary values
+- `address_text`, `area_id`, area names, geographic identifiers
+- `owner_contact_id`, owner contact names / phones / emails
+- `title` or any free-form user text
+- raw row payloads, JSON diffs, before/after pairs
+- `completeness_score` — removed from the v4 allow-list; only re-add if
+  a separately approved Gate 4B sub-scope reintroduces it with its own
+  review.
 
 ### 4.4 Reserved for later gates (not enabled in Gate 4)
 

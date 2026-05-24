@@ -21,7 +21,7 @@ v4 applies Codex's "approve with changes" verdict on v3:
 
 - Gate 1–3 tenancy: `workspace_id` on every row; service-role-only RPC mutation pattern.
 - Solo-first MVP (Gate 4A precedent): UI defaults to `private`, no team/visibility UI in v1.
-- Gate 4-0 vocabulary already applied: `vocabulary_terms`, `areas`, `feature_tags`. Existing
+- Gate 4-0 vocabulary already applied: `vocabulary_terms`, `areas`, `feature_tag`. Existing
   Gate 4-0 categories in `vocabulary_terms_category_chk` include
   `property_type`, `room_count`, `purpose`, `building_age_bucket`,
   `floor_preference`. Gate 4A additionally appended `customer_request_status`.
@@ -73,7 +73,7 @@ v4 applies Codex's "approve with changes" verdict on v3:
    - `created_at`, `updated_at`
 3. **No join tables in Gate 4B v1.**
    - `property_type`, `room_count`, `building_age_bucket` are direct FK columns with category-validation triggers (§3). Generic `property_vocab_<category>` joins are NOT created.
-   - No `property_features` / amenities table (deferred — §2 deferred list).
+   - No property↔`feature_tag` join / amenities table (deferred — §2 deferred list).
 4. Soft delete / trash / restore (Gate 3 pattern, `purge_after = now() + 30d`).
 5. RPCs (service-role-only, return DTOs only — **no event emission inside SQL**):
    - `server_gate4b_property_create` — see §5 for explicit signature.
@@ -103,7 +103,7 @@ v4 applies Codex's "approve with changes" verdict on v3:
 **Out of scope for Gate 4B v1 (deferred, v4 locked):**
 
 - Photos / `property-photos` bucket writes → **Gate 4B-photo subgate**.
-- Property features / amenities → deferred; no `property_feature_tags` join in first SQL pack unless explicitly re-scoped with seed + UI handling approval.
+- Property features / amenities → deferred; no `property_feature_tag` join (to the singular `feature_tag` table) in first SQL pack unless explicitly re-scoped with seed + UI handling approval.
 - Seeds for `property_type` / `room_count` / `building_age_bucket` term sets → separate reviewed seed pack after exact Turkish slugs/labels are approved (§4).
 - Sharing / `resource_shares` / share-by-email (Gate 4D).
 - Property ↔ Customer-Request matcher / scoring.
@@ -225,7 +225,7 @@ RPC body.
 
 [Later, separate subgates]
 Gate 4B-photo:    storage bucket policies + commitUpload integration for property photos.
-Gate 4B-features: property_feature_tags join + seed + UI (only if separately approved).
+Gate 4B-features: property_feature_tag join (against the singular `feature_tag` table) + seed + UI (only if separately approved).
 Gate 4B-vocab-seed-2: property_type / room_count / building_age_bucket term seeds (separate review).
 ```
 
