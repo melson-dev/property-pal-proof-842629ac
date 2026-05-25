@@ -81,6 +81,13 @@ function AuthenticatedLayout() {
             {t('nav.customers')}
           </Link>
           <Link
+            to="/properties"
+            className="font-medium text-foreground hover:text-primary"
+            activeProps={{ className: 'font-medium text-primary' }}
+          >
+            {t('nav.properties')}
+          </Link>
+          <Link
             to="/customer-requests"
             className="font-medium text-foreground hover:text-primary"
             activeProps={{ className: 'font-medium text-primary' }}
