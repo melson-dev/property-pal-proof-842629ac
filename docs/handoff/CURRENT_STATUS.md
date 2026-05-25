@@ -38,6 +38,10 @@
   persisted and sanitized (`changed_fields` is `string[]`, no raw
   payload/row diffs leaks). Corrective migrations 0081 and 0080 applied
   and verified.
+- **Gate 4B minimal Portföyler UI:** ✅ Implemented. Route `/properties`
+  with create dialog, list table (inline status quick-action, edit,
+  trash with reason), empty state, and i18n label cleanup. Manual
+  smoke passed for create/list/status/trash.
 
 ## What is wired but unverified end-to-end
 
@@ -75,15 +79,15 @@ apply, and it succeeded.
 ## Current decision
 
 The **own-Supabase proof migration** is now green through Gate 4B
-server functions. Gate 4A baseline, RPC, UI, and TypeScript server
+minimal UI. Gate 4A baseline, RPC, UI, and TypeScript server
 functions are functionally stable. Gate 4B baseline, RPC, corrective
-migrations 0080/0081, and TypeScript server functions are all applied,
-verified, and smoke-tested green (16/16 passed).
+migrations 0080/0081, TypeScript server functions (16/16 smoke pass),
+and minimal Portföyler UI are all applied, verified, and smoke-tested.
 
-Next step: **prepare a minimal Gate 4B Portföyler UI plan** (do not
-implement UI yet). Customer Memory, Activities, Matching, photos,
-and AI features remain deferred until Gate 4B UI is end-to-end
-verified.
+Next step: **defer full Gate 4B UI polish** (detail page, restore
+surface, photos, advanced fields) until higher-priority gates are
+addressed. Customer Memory, Activities, Matching, and AI features
+remain deferred.
 
 The original Lovable Cloud project remains **untouched and fully
 operational as the fallback** for at least 30 days after any cutover.
