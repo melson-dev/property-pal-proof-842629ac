@@ -16,7 +16,7 @@ Snapshot as of handoff. Update this file when status changes.
 | **Gate 4B schema** | `properties` table + indexes + triggers + vocab-category CHECK + data CHECKs + RLS + grants | ✅ Applied |
 | **Gate 4B RPC** | `private._internal_gate4b_property_*` + `public.server_gate4b_property_*` wrappers + grants/invariants | ✅ Applied (own-Supabase proof DB) — 7 private cores, 7 public wrappers, `default_list` present, all SECURITY DEFINER fns have empty `search_path`, no PUBLIC/anon/authenticated EXECUTE on wrappers, 0 forbidden-token leaks post-install. |
 | **Gate 4B TypeScript server functions** | Property create / list / update / status / trash / restore handlers + schemas + error/sanitize layers | ✅ Implemented and smoke-tested green (16/16). |
-| **Gate 4B UI** | Property create / list / detail / status / trash / restore | ⛔ Not started. Next: prepare minimal UI plan, then implement. |
+| **Gate 4B UI** | Property create / list / status / trash (minimal MVP) | ✅ Implemented. Manual smoke passed for create/list/status/trash. Full UI polish, detail page, and restore surface deferred. |
 | **Customer Memory** | Per-customer durable notes / facts | ⛔ Not started |
 | **Activities** | Calls, viewings, follow-ups, tasks | ⛔ Not started |
 | **Matching** | Property ↔ customer request matching | ⛔ Not started |
