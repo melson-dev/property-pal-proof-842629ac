@@ -86,36 +86,41 @@ async function resolveWorkspaceAndActor(): Promise<{
   workspace_id: string;
   actor_user_id: string;
 }> {
-  let workspace_id = WORKSPACE_OVERRIDE ?? '';
-  let actor_user_id = ACTOR_OVERRIDE ?? '';
+  const workspace_override = WORKSPACE_OVERRIDE ?? '';
+  const actor_override = ACTOR_OVERRIDE ?? '';
 
-  if (!workspace_id) {
-    const { data, error } = await admin
-      .from('workspaces')
-      .select('id')
-      .is('deleted_at', null)
-      .order('created_at', { ascending: true })
-      .limit(1);
-    if (error) fail(`workspace lookup failed: ${error.message}`);
-    if (!data || data.length === 0) fail('no workspace found');
-    workspace_id = (data![0] as { id: string }).id;
+  // Fast path: both env overrides supplied — skip the DB lookup entirely.
+  if (workspace_override && actor_override) {
+    return { workspace_id: workspace_override, actor_user_id: actor_override };
   }
 
-  if (!actor_user_id) {
-    const { data, error } = await admin
-      .from('workspace_members')
-      .select('user_id')
-      .eq('workspace_id', workspace_id)
-      .order('created_at', { ascending: true })
-      .limit(1);
-    if (error) fail(`workspace member lookup failed: ${error.message}`);
-    if (!data || data.length === 0) {
-      fail(`no member found for workspace ${workspace_id}`);
-    }
-    actor_user_id = (data![0] as { user_id: string }).user_id;
-  }
+  // Discover a (workspace_id, user_id) pair via workspace_members alone.
+  // NOTE: public.workspaces has NO deleted_at column in this schema; do not
+  // filter on it. workspace_members columns: workspace_id, user_id, role,
+  // created_at (no deleted_at / inactive flag).
+  let query = admin
+    .from('workspace_members')
+    .select('workspace_id, user_id, created_at')
+    .order('created_at', { ascending: true })
+    .limit(1);
 
-  return { workspace_id, actor_user_id };
+  if (workspace_override) query = query.eq('workspace_id', workspace_override);
+  if (actor_override) query = query.eq('user_id', actor_override);
+
+  const { data, error } = await query;
+  if (error) fail(`workspace_members lookup failed: ${error.message}`);
+  if (!data || data.length === 0) {
+    fail(
+      'no workspace_members row found. Set GATE4B_SMOKE_WORKSPACE_ID and ' +
+        'GATE4B_SMOKE_ACTOR_USER_ID to a valid (workspace, member) pair, or ' +
+        'seed at least one workspace_members row in the proof DB.',
+    );
+  }
+  const row = data![0] as { workspace_id: string; user_id: string };
+  return {
+    workspace_id: workspace_override || row.workspace_id,
+    actor_user_id: actor_override || row.user_id,
+  };
 }
 
 function checkSanitizedMetadata(
