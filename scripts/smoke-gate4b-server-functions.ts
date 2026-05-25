@@ -196,9 +196,15 @@ async function main() {
 
     // 2. list — confirm visible
     const list1 = await handleListDefaultProperties({ workspace_id }, ctx);
-    const seen1 = (list1.rows as Array<{ id?: string }>).some(
-      (r) => r.id === property_id,
-    );
+    const list1Rows = (list1.rows ?? []) as Array<{ id?: string; property_id?: string }>;
+    const seen1 = list1Rows.some((r) => r.id === property_id || r.property_id === property_id);
+    if (!seen1) {
+      console.log(
+        `  list1 shape: count=${list1Rows.length} firstKeys=${
+          list1Rows[0] ? Object.keys(list1Rows[0]).join(',') : '(empty)'
+        }`,
+      );
+    }
     rec('listDefaultProperties (after create)', seen1);
 
     // 3. real update — title change
