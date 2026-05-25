@@ -406,15 +406,57 @@ async function main() {
       }
     }
 
-    // ----- final state check (properties table SELECT is permitted) -----
-    const { data: finalRow, error: finalErr } = await admin
-      .from('properties')
-      .select('id, deleted_at')
-      .eq('id', property_id!)
-      .single();
-    if (finalErr) fail(`final state read failed: ${finalErr.message}`);
-    const softDeleted = !!(finalRow as { deleted_at: string | null }).deleted_at;
-    rec('final cleanup: property soft-deleted', softDeleted);
+    // ----- final cleanup verification (no direct properties SELECT) -----
+    // The harness must NOT read public.properties directly: service_role
+    // / DB_URL roles do not have table SELECT under the approved Gate 4B
+    // posture. Authoritative cleanup result is the final
+    // trashProperty PASS above; we additionally verify absence from the
+    // default list via the server-function handler.
+    const listFinal = await handleListDefaultProperties({ workspace_id }, ctx);
+    const listFinalRows = (listFinal.rows ?? []) as Array<{
+      id?: string;
+      property_id?: string;
+    }>;
+    const stillVisible = listFinalRows.some(
+      (r) => r.id === property_id || r.property_id === property_id,
+    );
+    rec(
+      'final cleanup verified via listDefaultProperties absence',
+      !stillVisible,
+      stillVisible ? 'property still present in default list' : undefined,
+    );
+
+    // Optional direct deleted_at probe via DB_URL (debug only). If the
+    // DB_URL role lacks SELECT on public.properties (permission denied /
+    // 42501), skip with a clear warning — never fatal.
+    if (SMOKE_DB_URL) {
+      try {
+        const pg = await import('pg');
+        const client = new pg.Client({ connectionString: SMOKE_DB_URL });
+        await client.connect();
+        try {
+          const res = await client.query(
+            'SELECT deleted_at FROM public.properties WHERE id = $1',
+            [property_id!],
+          );
+          const softDeleted = !!res.rows[0]?.deleted_at;
+          rec('final deleted_at direct verification (debug)', softDeleted);
+        } finally {
+          await client.end().catch(() => {});
+        }
+      } catch (probeErr) {
+        const pmsg = probeErr instanceof Error ? probeErr.message : String(probeErr);
+        const pcode = (probeErr as { code?: string } | null)?.code;
+        if (pcode === '42501' || /permission denied/i.test(pmsg)) {
+          console.warn(
+            '\nWARN: final deleted_at direct verification skipped: ' +
+              'DB_URL role cannot SELECT public.properties.',
+          );
+        } else {
+          console.warn(`\nWARN: final deleted_at direct probe failed: ${pmsg}`);
+        }
+      }
+    }
   } catch (err) {
     const msg = (err as Error)?.message ?? String(err);
     rec('smoke aborted', false, msg);

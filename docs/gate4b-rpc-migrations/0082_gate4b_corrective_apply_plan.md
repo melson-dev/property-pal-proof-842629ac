@@ -191,6 +191,22 @@ When approval is granted, apply in this order against the proof DB:
    property is always left soft-deleted (no hard delete; audit trail
    preserved). Cleanup catch treats `gate4b.property_already_trashed` as
    harmless so it doesn't shadow the real failure.
+
+   **Final cleanup verification (no direct `public.properties` SELECT):**
+   the harness does NOT read `public.properties` directly — neither
+   `service_role` nor the supplied `DB_URL` role is assumed to have
+   table `SELECT` under the approved Gate 4B posture. The authoritative
+   final-cleanup result is the final `trashProperty` PASS; the harness
+   additionally re-calls `handleListDefaultProperties` and asserts the
+   test property is absent (recorded as
+   `final cleanup verified via listDefaultProperties absence`). If
+   `GATE4B_SMOKE_DB_URL` is supplied, an optional debug probe queries
+   `SELECT deleted_at FROM public.properties WHERE id = $1`; on
+   PostgreSQL `42501` / "permission denied" the probe is SKIPPED with
+   the warning
+   `final deleted_at direct verification skipped: DB_URL role cannot SELECT public.properties.`
+   and never marked fatal. **Do not grant `SELECT` on
+   `public.properties` just for the smoke harness.**
 5. The patched artifact checker (`scripts/check-gate4b-rpc-artifact.ps1`)
    must also pass on its own: run it standalone to confirm the new
    `_changed := _changed || '...'` guard reports 0 and exits 0.
