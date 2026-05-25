@@ -201,6 +201,24 @@ async function fetchEventsViaDbUrl(
           : null,
       occurred_at: String(r.occurred_at),
     }));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    // PostgreSQL "insufficient_privilege" (SQLSTATE 42501) — the DB_URL
+    // role cannot SELECT public.app_events. This is NOT a property-flow
+    // failure; treat as a skipped verification with a clear warning.
+    const code = (err as { code?: string } | null)?.code;
+    if (code === '42501' || /permission denied/i.test(msg)) {
+      console.warn(
+        '\nWARN: app_events verification skipped: provided DB_URL cannot ' +
+          'SELECT public.app_events (permission denied). Property ' +
+          'server-function flow is unaffected. To enable event ' +
+          'verification, supply a DB_URL whose role has SELECT on ' +
+          'public.app_events (no grant change should be made just for ' +
+          'the smoke harness without review).',
+      );
+      return null;
+    }
+    throw err;
   } finally {
     await client.end().catch(() => {});
   }
