@@ -42,6 +42,8 @@ type RpcDto = {
   subject_id?: string;
   metadata?: Record<string, unknown> | null;
   rows?: unknown;
+  items?: unknown;
+  next_offset?: number | null;
 };
 
 type Ctx = { userId: string; correlationId?: string };
