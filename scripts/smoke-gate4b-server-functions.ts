@@ -14,6 +14,14 @@
 // Optional overrides:
 //   $env:GATE4B_SMOKE_WORKSPACE_ID="..."
 //   $env:GATE4B_SMOKE_ACTOR_USER_ID="..."
+//   $env:GATE4B_SMOKE_DB_URL="postgres://..."   # read-only DB URL for
+//                                                # app_events verification.
+//                                                # Required to assert the
+//                                                # 7-event property.* sequence
+//                                                # and metadata sanitization,
+//                                                # because service_role has
+//                                                # NO SELECT on app_events
+//                                                # by design. Aliased as DB_URL.
 //
 // If unset, the harness reads the first workspace and first member of
 // that workspace via the service-role client (read-only lookups).
@@ -34,6 +42,8 @@ const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const WORKSPACE_OVERRIDE = process.env.GATE4B_SMOKE_WORKSPACE_ID;
 const ACTOR_OVERRIDE = process.env.GATE4B_SMOKE_ACTOR_USER_ID;
+const SMOKE_DB_URL =
+  process.env.GATE4B_SMOKE_DB_URL ?? process.env.DB_URL ?? '';
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
   console.error(
@@ -142,26 +152,58 @@ function checkSanitizedMetadata(
   return { ok: true, note: 'meta clean' };
 }
 
-async function fetchEvents(
+type AppEventRow = {
+  event_type: string;
+  metadata: Record<string, unknown> | null;
+  occurred_at: string;
+  id: number;
+};
+
+// service_role intentionally has NO SELECT on public.app_events (only
+// INSERT, per the approved Gate 4B grant posture). Reads MUST go through
+// a direct read-only DB_URL (psql / pg). When no DB_URL is supplied we
+// SKIP the event verification block with a clear warning instead of
+// failing the smoke. Never log DB_URL.
+async function fetchEventsViaDbUrl(
   workspace_id: string,
   property_id: string,
-): Promise<
-  Array<{ event_type: string; metadata: Record<string, unknown> | null; occurred_at: string; id: number }>
-> {
-  const { data, error } = await admin
-    .from('app_events')
-    .select('event_type, metadata, occurred_at, id')
-    .eq('workspace_id', workspace_id)
-    .eq('subject_type', 'property')
-    .eq('subject_id', property_id)
-    .order('id', { ascending: true });
-  if (error) fail(`app_events read failed: ${error.message}`);
-  return (data ?? []) as Array<{
-    event_type: string;
-    metadata: Record<string, unknown> | null;
-    occurred_at: string;
-    id: number;
-  }>;
+): Promise<AppEventRow[] | null> {
+  if (!SMOKE_DB_URL) return null;
+  let pg: typeof import('pg');
+  try {
+    pg = await import('pg');
+  } catch {
+    console.warn(
+      'WARN: GATE4B_SMOKE_DB_URL set but "pg" is not installed. ' +
+        'Install with `npm i -D pg` (or `bun add -d pg`) to enable ' +
+        'read-only app_events verification. Skipping event assertions.',
+    );
+    return null;
+  }
+  const client = new pg.Client({ connectionString: SMOKE_DB_URL });
+  await client.connect();
+  try {
+    const res = await client.query(
+      `SELECT id, event_type, metadata, occurred_at
+         FROM public.app_events
+        WHERE workspace_id = $1
+          AND subject_type = 'property'
+          AND subject_id   = $2
+        ORDER BY id ASC`,
+      [workspace_id, property_id],
+    );
+    return res.rows.map((r) => ({
+      id: Number(r.id),
+      event_type: String(r.event_type),
+      metadata:
+        r.metadata && typeof r.metadata === 'object'
+          ? (r.metadata as Record<string, unknown>)
+          : null,
+      occurred_at: String(r.occurred_at),
+    }));
+  } finally {
+    await client.end().catch(() => {});
+  }
 }
 
 // ---------- main ----------
@@ -268,62 +310,76 @@ async function main() {
     rec('trashProperty (final cleanup)', true);
 
     // ----- app_events assertions -----
-    const events = await fetchEvents(workspace_id, property_id!);
-    console.log('\n--- emitted app_events ---');
-    for (const e of events) {
-      console.log(`  ${e.occurred_at}  #${e.id}  ${e.event_type}  ${JSON.stringify(e.metadata ?? {})}`);
-    }
+    // service_role has no SELECT on public.app_events by design. We use a
+    // read-only DB_URL (psql/pg) when supplied; otherwise we skip with a
+    // clear warning and leave the property-handler results green.
+    const events = await fetchEventsViaDbUrl(workspace_id, property_id!);
+    if (events === null) {
+      console.warn(
+        '\nWARN: app_events read verification skipped because service_role ' +
+          'intentionally has no SELECT; provide GATE4B_SMOKE_DB_URL for ' +
+          'read-only verification.',
+      );
+      rec('app_events verification', true, 'skipped (no DB_URL)');
+    } else {
+      console.log('\n--- emitted app_events ---');
+      for (const e of events) {
+        console.log(
+          `  ${e.occurred_at}  #${e.id}  ${e.event_type}  ${JSON.stringify(e.metadata ?? {})}`,
+        );
+      }
 
-    const expectedSequence = [
-      'property.created',
-      'property.updated',        // title
-      'property.updated',        // total_floors clear
-      'property.status_changed',
-      'property.trashed',
-      'property.restored',
-      'property.trashed',        // final cleanup
-    ];
-    const actualSequence = events.map((e) => e.event_type);
-    const sequenceMatch =
-      actualSequence.length === expectedSequence.length &&
-      actualSequence.every((t, i) => t === expectedSequence[i]);
-    rec(
-      'event sequence (no event for no-op)',
-      sequenceMatch,
-      `expected=${expectedSequence.join(',')} actual=${actualSequence.join(',')}`,
-    );
+      const expectedSequence = [
+        'property.created',
+        'property.updated', // title
+        'property.updated', // total_floors clear
+        'property.status_changed',
+        'property.trashed',
+        'property.restored',
+        'property.trashed', // final cleanup
+      ];
+      const actualSequence = events.map((e) => e.event_type);
+      const sequenceMatch =
+        actualSequence.length === expectedSequence.length &&
+        actualSequence.every((t, i) => t === expectedSequence[i]);
+      rec(
+        'event sequence (no event for no-op)',
+        sequenceMatch,
+        `expected=${expectedSequence.join(',')} actual=${actualSequence.join(',')}`,
+      );
 
-    let allMetaClean = true;
-    for (const e of events) {
-      const r = checkSanitizedMetadata(e.event_type, e.metadata);
-      if (!r.ok) {
-        allMetaClean = false;
-        rec(`metadata sanitized: ${e.event_type}`, false, r.note);
+      let allMetaClean = true;
+      for (const e of events) {
+        const r = checkSanitizedMetadata(e.event_type, e.metadata);
+        if (!r.ok) {
+          allMetaClean = false;
+          rec(`metadata sanitized: ${e.event_type}`, false, r.note);
+        }
+      }
+      if (allMetaClean) rec('metadata sanitized (all events)', true);
+
+      const updateEvents = events.filter((e) => e.event_type === 'property.updated');
+      const titleEvt = updateEvents[0];
+      const clearEvt = updateEvents[1];
+      if (titleEvt) {
+        const cf = (titleEvt.metadata as { changed_fields?: unknown })?.changed_fields;
+        rec(
+          'updated.changed_fields includes "title"',
+          Array.isArray(cf) && (cf as string[]).includes('title'),
+          `cf=${JSON.stringify(cf)}`,
+        );
+      }
+      if (clearEvt) {
+        const cf = (clearEvt.metadata as { changed_fields?: unknown })?.changed_fields;
+        rec(
+          'updated.changed_fields includes "total_floors"',
+          Array.isArray(cf) && (cf as string[]).includes('total_floors'),
+          `cf=${JSON.stringify(cf)}`,
+        );
       }
     }
-    if (allMetaClean) rec('metadata sanitized (all events)', true);
 
-    const updateEvents = events.filter((e) => e.event_type === 'property.updated');
-    const titleEvt = updateEvents[0];
-    const clearEvt = updateEvents[1];
-    if (titleEvt) {
-      const cf = (titleEvt.metadata as { changed_fields?: unknown })?.changed_fields;
-      rec(
-        'updated.changed_fields includes "title"',
-        Array.isArray(cf) && (cf as string[]).includes('title'),
-        `cf=${JSON.stringify(cf)}`,
-      );
-    }
-    if (clearEvt) {
-      const cf = (clearEvt.metadata as { changed_fields?: unknown })?.changed_fields;
-      rec(
-        'updated.changed_fields includes "total_floors"',
-        Array.isArray(cf) && (cf as string[]).includes('total_floors'),
-        `cf=${JSON.stringify(cf)}`,
-      );
-    }
-
-    // ----- final state check (read via service role only for verification) -----
+    // ----- final state check (properties table SELECT is permitted) -----
     const { data: finalRow, error: finalErr } = await admin
       .from('properties')
       .select('id, deleted_at')

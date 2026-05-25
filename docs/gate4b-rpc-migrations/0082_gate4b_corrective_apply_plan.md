@@ -143,7 +143,10 @@ When approval is granted, apply in this order against the proof DB:
    # optional overrides:
    # $env:GATE4B_SMOKE_WORKSPACE_ID = "<uuid>"
    # $env:GATE4B_SMOKE_ACTOR_USER_ID = "<uuid>"
+   # Optional read-only DB URL for app_events verification (see below):
+   # $env:GATE4B_SMOKE_DB_URL = "postgres://<readonly-user>:...@.../postgres"
    bun run scripts/smoke-gate4b-server-functions.ts
+   # or: npm exec tsx scripts/smoke-gate4b-server-functions.ts
    ```
 
    Workspace/actor discovery: the harness resolves the
@@ -153,15 +156,28 @@ When approval is granted, apply in this order against the proof DB:
    this schema). Set both env overrides to skip the lookup entirely;
    set just one to constrain the lookup to that workspace or that user.
 
+   `app_events` verification: `service_role` intentionally has **no
+   SELECT** on `public.app_events` (only INSERT, per the approved Gate 4B
+   grant posture). The harness therefore reads events via a direct
+   read-only Postgres connection when `GATE4B_SMOKE_DB_URL` (or `DB_URL`)
+   is set, using the `pg` npm package (install with `npm i -D pg` or
+   `bun add -d pg` if not already present). When no DB URL is supplied,
+   the harness SKIPS the event assertions with a clear warning and the
+   property-handler steps still run to completion. The DB URL is never
+   logged.
+
    The script calls the Gate 4B server handlers (createProperty →
    listDefaultProperties → updateProperty real/no-op/clear total_floors →
    setPropertyStatus → trashProperty → restoreProperty →
    listDefaultProperties → final trashProperty), uses
-   `owner_contact_id = null` and title prefix `GATE4B_SMOKE_`, asserts the
-   emitted `property.*` event sequence and metadata sanitization
-   (no price/address/owner_contact_id/area_id/raw payload/row diffs/
-   no_op/slug_redacted; `changed_fields` is `string[]`), and leaves the
-   test property soft-deleted (no hard delete; audit trail preserved).
+   `owner_contact_id = null` and title prefix `GATE4B_SMOKE_`, and when a
+   DB URL is supplied also asserts the 7-event `property.*` sequence (no
+   event for the no-op update) and metadata sanitization (no
+   price/address/address_text/owner_contact_id/area_id/raw payload/row
+   diffs/no_op/slug_redacted; `changed_fields` is `string[]`). The test
+   property is always left soft-deleted (no hard delete; audit trail
+   preserved). Cleanup catch treats `gate4b.property_already_trashed` as
+   harmless so it doesn't shadow the real failure.
 5. The patched artifact checker (`scripts/check-gate4b-rpc-artifact.ps1`)
    must also pass on its own: run it standalone to confirm the new
    `_changed := _changed || '...'` guard reports 0 and exits 0.
