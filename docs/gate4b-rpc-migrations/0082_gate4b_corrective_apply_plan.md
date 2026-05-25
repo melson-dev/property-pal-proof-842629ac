@@ -146,6 +146,13 @@ When approval is granted, apply in this order against the proof DB:
    bun run scripts/smoke-gate4b-server-functions.ts
    ```
 
+   Workspace/actor discovery: the harness resolves the
+   `(workspace_id, actor_user_id)` pair from `public.workspace_members`
+   (ordered by `created_at`) — it does NOT read `public.workspaces` and
+   does NOT filter on a `deleted_at` column (neither table has one in
+   this schema). Set both env overrides to skip the lookup entirely;
+   set just one to constrain the lookup to that workspace or that user.
+
    The script calls the Gate 4B server handlers (createProperty →
    listDefaultProperties → updateProperty real/no-op/clear total_floors →
    setPropertyStatus → trashProperty → restoreProperty →
