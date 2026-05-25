@@ -34,6 +34,8 @@ const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const WORKSPACE_OVERRIDE = process.env.GATE4B_SMOKE_WORKSPACE_ID;
 const ACTOR_OVERRIDE = process.env.GATE4B_SMOKE_ACTOR_USER_ID;
+const SMOKE_DB_URL =
+  process.env.GATE4B_SMOKE_DB_URL ?? process.env.DB_URL ?? '';
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
   console.error(
