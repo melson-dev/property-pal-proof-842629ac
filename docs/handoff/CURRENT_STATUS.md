@@ -30,9 +30,14 @@
   on the own-Supabase proof DB. 7 private mutation cores + 7 public
   wrappers (incl. `server_gate4b_property_default_list`), all SECURITY
   DEFINER with empty `search_path`, EXECUTE granted to `service_role`
-  only, 0 forbidden-token leaks post-install. No write path is callable
-  from the application yet because the TypeScript server functions on
-  top of these RPCs have not been written.
+  only, 0 forbidden-token leaks post-install.
+- **Properties TypeScript server functions (Gate 4B TS):** ✅ implemented
+  and smoke-tested green (16/16). Handlers: createProperty,
+  listDefaultProperties, updateProperty, setPropertyStatus,
+  trashProperty, restoreProperty. All `property.*` app_events are
+  persisted and sanitized (`changed_fields` is `string[]`, no raw
+  payload/row diffs leaks). Corrective migrations 0081 and 0080 applied
+  and verified.
 
 ## What is wired but unverified end-to-end
 
@@ -69,15 +74,16 @@ apply, and it succeeded.
 
 ## Current decision
 
-The **own-Supabase proof migration** is now green through Gate 4B RPC.
-Gate 4A baseline, RPC, and UI are functionally stable. Gate 4B baseline
-and RPC are applied and verified. Next step is **Gate 4B TypeScript
-server function planning/implementation**, following
-`docs/gate4b-rpc-migrations/0079_gate4b_server_function_contracts.md`.
-No Gate 4B UI work should start until the server-function contracts are
-written and reviewed. Do **not** start Customer Memory, Activities,
-Matching, photos, or AI features until Gate 4B server functions and UI
-are end-to-end verified.
+The **own-Supabase proof migration** is now green through Gate 4B
+server functions. Gate 4A baseline, RPC, UI, and TypeScript server
+functions are functionally stable. Gate 4B baseline, RPC, corrective
+migrations 0080/0081, and TypeScript server functions are all applied,
+verified, and smoke-tested green (16/16 passed).
+
+Next step: **prepare a minimal Gate 4B Portföyler UI plan** (do not
+implement UI yet). Customer Memory, Activities, Matching, photos,
+and AI features remain deferred until Gate 4B UI is end-to-end
+verified.
 
 The original Lovable Cloud project remains **untouched and fully
 operational as the fallback** for at least 30 days after any cutover.
