@@ -150,16 +150,17 @@ async function fetchEvents(
 > {
   const { data, error } = await admin
     .from('app_events')
-    .select('event_type, metadata, created_at')
+    .select('event_type, metadata, occurred_at, id')
     .eq('workspace_id', workspace_id)
     .eq('subject_type', 'property')
     .eq('subject_id', property_id)
-    .order('created_at', { ascending: true });
+    .order('id', { ascending: true });
   if (error) fail(`app_events read failed: ${error.message}`);
   return (data ?? []) as Array<{
     event_type: string;
     metadata: Record<string, unknown> | null;
-    created_at: string;
+    occurred_at: string;
+    id: number;
   }>;
 }
 
