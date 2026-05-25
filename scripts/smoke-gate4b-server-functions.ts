@@ -259,7 +259,7 @@ async function main() {
     const events = await fetchEvents(workspace_id, property_id!);
     console.log('\n--- emitted app_events ---');
     for (const e of events) {
-      console.log(`  ${e.created_at}  ${e.event_type}  ${JSON.stringify(e.metadata ?? {})}`);
+      console.log(`  ${e.occurred_at}  #${e.id}  ${e.event_type}  ${JSON.stringify(e.metadata ?? {})}`);
     }
 
     const expectedSequence = [
