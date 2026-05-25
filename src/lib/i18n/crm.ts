@@ -107,6 +107,41 @@ export const CRM_STRINGS = {
   'cr.sqm': 'Brüt m²',
   'cr.change_status': 'Durumu değiştir',
   'cr.change_visibility': 'Görünürlüğü değiştir',
+
+  // nav (gate 4b)
+  'nav.properties': 'Portföyler',
+
+  // properties (gate 4b) — Turkish labels
+  'prop.title': 'Portföyler',
+  'prop.action.new': 'Yeni Portföy',
+  'prop.action.edit': 'Portföyü Düzenle',
+  'prop.empty': 'Henüz portföy yok.',
+  'prop.change_status': 'Durumu değiştir',
+  'prop.trash.confirm': 'Bu portföyü çöp kutusuna taşı?',
+  'prop.field.title': 'Başlık',
+  'prop.field.op_type': 'İşlem Tipi',
+  'prop.field.currency': 'Para Birimi',
+  'prop.field.price': 'Fiyat',
+  'prop.field.gross_sqm': 'Brüt m²',
+  'prop.field.net_sqm': 'Net m²',
+  'prop.field.sqm': 'Brüt / Net m²',
+  'prop.field.floor': 'Kat',
+  'prop.field.total_floors': 'Toplam Kat',
+  'prop.field.floor_label': 'Kat Etiketi',
+  'prop.field.status': 'Durum',
+  'prop.field.updated': 'Güncellendi',
+  'prop.op_type.sale': 'Satılık',
+  'prop.op_type.rent': 'Kiralık',
+  'prop.status.active': 'Aktif',
+  'prop.status.passive': 'Pasif',
+  'prop.status.sold': 'Satıldı',
+  'prop.status.rented': 'Kiralandı',
+  'prop.status.archived': 'Arşiv',
+  'prop.trash.reason.user_request': 'Kullanıcı talebi',
+  'prop.trash.reason.duplicate': 'Tekrar eden kayıt',
+  'prop.trash.reason.mistake': 'Yanlışlıkla oluşturuldu',
+  'prop.trash.reason.not_relevant': 'İlgili değil',
+  'prop.trash.reason.other': 'Diğer',
 } as const;
 
 export type CrmKey = keyof typeof CRM_STRINGS;
