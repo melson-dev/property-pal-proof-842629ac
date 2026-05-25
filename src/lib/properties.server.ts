@@ -42,6 +42,8 @@ type RpcDto = {
   subject_id?: string;
   metadata?: Record<string, unknown> | null;
   rows?: unknown;
+  items?: unknown;
+  next_offset?: number | null;
 };
 
 type Ctx = { userId: string; correlationId?: string };
@@ -385,7 +387,12 @@ export async function handleListDefaultProperties(
     },
     ctx,
   );
-  const rows = Array.isArray(dto.rows) ? (dto.rows as JsonValue[]) : [];
+  // RPC returns `items`; tolerate legacy `rows` for forward-compat.
+  const raw = Array.isArray(dto.items)
+    ? (dto.items as JsonValue[])
+    : Array.isArray(dto.rows)
+      ? (dto.rows as JsonValue[])
+      : [];
   // No recordEventBestEffort call — default_list never emits an app_event.
-  return { ok: true, rows };
+  return { ok: true, rows: raw };
 }

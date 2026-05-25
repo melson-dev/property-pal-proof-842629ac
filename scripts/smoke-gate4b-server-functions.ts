@@ -146,20 +146,21 @@ async function fetchEvents(
   workspace_id: string,
   property_id: string,
 ): Promise<
-  Array<{ event_type: string; metadata: Record<string, unknown> | null; created_at: string }>
+  Array<{ event_type: string; metadata: Record<string, unknown> | null; occurred_at: string; id: number }>
 > {
   const { data, error } = await admin
     .from('app_events')
-    .select('event_type, metadata, created_at')
+    .select('event_type, metadata, occurred_at, id')
     .eq('workspace_id', workspace_id)
     .eq('subject_type', 'property')
     .eq('subject_id', property_id)
-    .order('created_at', { ascending: true });
+    .order('id', { ascending: true });
   if (error) fail(`app_events read failed: ${error.message}`);
   return (data ?? []) as Array<{
     event_type: string;
     metadata: Record<string, unknown> | null;
-    created_at: string;
+    occurred_at: string;
+    id: number;
   }>;
 }
 
@@ -195,9 +196,15 @@ async function main() {
 
     // 2. list — confirm visible
     const list1 = await handleListDefaultProperties({ workspace_id }, ctx);
-    const seen1 = (list1.rows as Array<{ id?: string }>).some(
-      (r) => r.id === property_id,
-    );
+    const list1Rows = (list1.rows ?? []) as Array<{ id?: string; property_id?: string }>;
+    const seen1 = list1Rows.some((r) => r.id === property_id || r.property_id === property_id);
+    if (!seen1) {
+      console.log(
+        `  list1 shape: count=${list1Rows.length} firstKeys=${
+          list1Rows[0] ? Object.keys(list1Rows[0]).join(',') : '(empty)'
+        }`,
+      );
+    }
     rec('listDefaultProperties (after create)', seen1);
 
     // 3. real update — title change
@@ -242,9 +249,15 @@ async function main() {
 
     // 9. list again — confirm visible after restore
     const list2 = await handleListDefaultProperties({ workspace_id }, ctx);
-    const seen2 = (list2.rows as Array<{ id?: string }>).some(
-      (r) => r.id === property_id,
-    );
+    const list2Rows = (list2.rows ?? []) as Array<{ id?: string; property_id?: string }>;
+    const seen2 = list2Rows.some((r) => r.id === property_id || r.property_id === property_id);
+    if (!seen2) {
+      console.log(
+        `  list2 shape: count=${list2Rows.length} firstKeys=${
+          list2Rows[0] ? Object.keys(list2Rows[0]).join(',') : '(empty)'
+        }`,
+      );
+    }
     rec('listDefaultProperties (after restore)', seen2);
 
     // 10. final cleanup trash (soft-delete)
@@ -258,7 +271,7 @@ async function main() {
     const events = await fetchEvents(workspace_id, property_id!);
     console.log('\n--- emitted app_events ---');
     for (const e of events) {
-      console.log(`  ${e.created_at}  ${e.event_type}  ${JSON.stringify(e.metadata ?? {})}`);
+      console.log(`  ${e.occurred_at}  #${e.id}  ${e.event_type}  ${JSON.stringify(e.metadata ?? {})}`);
     }
 
     const expectedSequence = [
@@ -331,9 +344,14 @@ async function main() {
         );
         console.error(`Cleanup trash attempted for ${property_id}`);
       } catch (cleanupErr) {
-        console.error(
-          `Cleanup trash failed for ${property_id}: ${(cleanupErr as Error).message}`,
-        );
+        const cmsg = (cleanupErr as Error)?.message ?? String(cleanupErr);
+        // Already trashed by an earlier successful step — harmless, do not
+        // obscure the real failure above.
+        if (cmsg.includes('property_already_trashed')) {
+          console.error(`Cleanup noop for ${property_id}: already trashed`);
+        } else {
+          console.error(`Cleanup trash failed for ${property_id}: ${cmsg}`);
+        }
       }
     }
     console.error('\nFAILURE REPORT:', msg);
