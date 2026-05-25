@@ -49,15 +49,15 @@ Snapshot as of handoff. Update this file when status changes.
 - `0060_gate4a_area_weight_check.sql` is **inside** the consolidated
   artifact; it is NOT applied as a separate step.
 
-## Still forbidden until Gate 4A server functions exist and are verified
+## Deferred features
 
-Gate 4A RPC is installed at the DB level, but the application surface
-above it is not yet wired. Until the Gate 4A TypeScript server functions
-exist and are end-to-end verified:
+Do not start the following until Gate 4B UI is end-to-end verified:
 
-- Do not emit any `customer_request.*` app_event from elsewhere.
-- Do not build UI for customer requests (no callable path yet from the
-  browser).
-- Do not start Gate 4B properties work.
-- Do not start Customer Memory or Activities.
+- Customer Memory
+- Activities (calls, viewings, follow-ups, tasks)
+- Matching (property ↔ customer request)
+- Photos / media uploads on properties
+- AI features
+- Documents (generated PDFs)
+- Plan limits / billing
 
