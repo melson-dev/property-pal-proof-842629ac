@@ -14,6 +14,14 @@
 // Optional overrides:
 //   $env:GATE4B_SMOKE_WORKSPACE_ID="..."
 //   $env:GATE4B_SMOKE_ACTOR_USER_ID="..."
+//   $env:GATE4B_SMOKE_DB_URL="postgres://..."   # read-only DB URL for
+//                                                # app_events verification.
+//                                                # Required to assert the
+//                                                # 7-event property.* sequence
+//                                                # and metadata sanitization,
+//                                                # because service_role has
+//                                                # NO SELECT on app_events
+//                                                # by design. Aliased as DB_URL.
 //
 // If unset, the harness reads the first workspace and first member of
 // that workspace via the service-role client (read-only lookups).
