@@ -333,12 +333,21 @@ async function main() {
     // clear warning and leave the property-handler results green.
     const events = await fetchEventsViaDbUrl(workspace_id, property_id!);
     if (events === null) {
-      console.warn(
-        '\nWARN: app_events read verification skipped because service_role ' +
-          'intentionally has no SELECT; provide GATE4B_SMOKE_DB_URL for ' +
-          'read-only verification.',
-      );
-      rec('app_events verification', true, 'skipped (no DB_URL)');
+      if (!SMOKE_DB_URL) {
+        console.warn(
+          '\nWARN: app_events read verification skipped because ' +
+            'service_role intentionally has no SELECT; provide ' +
+            'GATE4B_SMOKE_DB_URL for read-only verification.',
+        );
+        rec('app_events verification', true, 'skipped (no DB_URL)');
+      } else {
+        // fetchEventsViaDbUrl already printed the permission-denied warning.
+        rec(
+          'app_events verification',
+          true,
+          'skipped (DB_URL role lacks SELECT on public.app_events)',
+        );
+      }
     } else {
       console.log('\n--- emitted app_events ---');
       for (const e of events) {
