@@ -15,7 +15,8 @@ Snapshot as of handoff. Update this file when status changes.
 | **Gate 4A UI (MVP)** | Customer Request create / list / status quick action, inline budget+sqm validation, visibility hidden + always `private` | ✅ Functionally stable — advanced criteria UI and detail page deferred. |
 | **Gate 4B schema** | `properties` table + indexes + triggers + vocab-category CHECK + data CHECKs + RLS + grants | ✅ Applied |
 | **Gate 4B RPC** | `private._internal_gate4b_property_*` + `public.server_gate4b_property_*` wrappers + grants/invariants | ✅ Applied (own-Supabase proof DB) — 7 private cores, 7 public wrappers, `default_list` present, all SECURITY DEFINER fns have empty `search_path`, no PUBLIC/anon/authenticated EXECUTE on wrappers, 0 forbidden-token leaks post-install. |
-| **Gate 4B UI / TS** | Property create / list / status / trash / restore | ⛔ Not started. Next: TypeScript server-function planning per `docs/gate4b-rpc-migrations/0079_gate4b_server_function_contracts.md`. |
+| **Gate 4B TypeScript server functions** | Property create / list / update / status / trash / restore handlers + schemas + error/sanitize layers | ✅ Implemented and smoke-tested green (16/16). |
+| **Gate 4B UI** | Property create / list / detail / status / trash / restore | ⛔ Not started. Next: prepare minimal UI plan, then implement. |
 | **Customer Memory** | Per-customer durable notes / facts | ⛔ Not started |
 | **Activities** | Calls, viewings, follow-ups, tasks | ⛔ Not started |
 | **Matching** | Property ↔ customer request matching | ⛔ Not started |
@@ -48,15 +49,15 @@ Snapshot as of handoff. Update this file when status changes.
 - `0060_gate4a_area_weight_check.sql` is **inside** the consolidated
   artifact; it is NOT applied as a separate step.
 
-## Still forbidden until Gate 4A server functions exist and are verified
+## Deferred features
 
-Gate 4A RPC is installed at the DB level, but the application surface
-above it is not yet wired. Until the Gate 4A TypeScript server functions
-exist and are end-to-end verified:
+Do not start the following until Gate 4B UI is end-to-end verified:
 
-- Do not emit any `customer_request.*` app_event from elsewhere.
-- Do not build UI for customer requests (no callable path yet from the
-  browser).
-- Do not start Gate 4B properties work.
-- Do not start Customer Memory or Activities.
+- Customer Memory
+- Activities (calls, viewings, follow-ups, tasks)
+- Matching (property ↔ customer request)
+- Photos / media uploads on properties
+- AI features
+- Documents (generated PDFs)
+- Plan limits / billing
 
