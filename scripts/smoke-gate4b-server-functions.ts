@@ -249,9 +249,15 @@ async function main() {
 
     // 9. list again — confirm visible after restore
     const list2 = await handleListDefaultProperties({ workspace_id }, ctx);
-    const seen2 = (list2.rows as Array<{ id?: string }>).some(
-      (r) => r.id === property_id,
-    );
+    const list2Rows = (list2.rows ?? []) as Array<{ id?: string; property_id?: string }>;
+    const seen2 = list2Rows.some((r) => r.id === property_id || r.property_id === property_id);
+    if (!seen2) {
+      console.log(
+        `  list2 shape: count=${list2Rows.length} firstKeys=${
+          list2Rows[0] ? Object.keys(list2Rows[0]).join(',') : '(empty)'
+        }`,
+      );
+    }
     rec('listDefaultProperties (after restore)', seen2);
 
     // 10. final cleanup trash (soft-delete)
