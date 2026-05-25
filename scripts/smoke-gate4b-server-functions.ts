@@ -144,26 +144,58 @@ function checkSanitizedMetadata(
   return { ok: true, note: 'meta clean' };
 }
 
-async function fetchEvents(
+type AppEventRow = {
+  event_type: string;
+  metadata: Record<string, unknown> | null;
+  occurred_at: string;
+  id: number;
+};
+
+// service_role intentionally has NO SELECT on public.app_events (only
+// INSERT, per the approved Gate 4B grant posture). Reads MUST go through
+// a direct read-only DB_URL (psql / pg). When no DB_URL is supplied we
+// SKIP the event verification block with a clear warning instead of
+// failing the smoke. Never log DB_URL.
+async function fetchEventsViaDbUrl(
   workspace_id: string,
   property_id: string,
-): Promise<
-  Array<{ event_type: string; metadata: Record<string, unknown> | null; occurred_at: string; id: number }>
-> {
-  const { data, error } = await admin
-    .from('app_events')
-    .select('event_type, metadata, occurred_at, id')
-    .eq('workspace_id', workspace_id)
-    .eq('subject_type', 'property')
-    .eq('subject_id', property_id)
-    .order('id', { ascending: true });
-  if (error) fail(`app_events read failed: ${error.message}`);
-  return (data ?? []) as Array<{
-    event_type: string;
-    metadata: Record<string, unknown> | null;
-    occurred_at: string;
-    id: number;
-  }>;
+): Promise<AppEventRow[] | null> {
+  if (!SMOKE_DB_URL) return null;
+  let pg: typeof import('pg');
+  try {
+    pg = await import('pg');
+  } catch {
+    console.warn(
+      'WARN: GATE4B_SMOKE_DB_URL set but "pg" is not installed. ' +
+        'Install with `npm i -D pg` (or `bun add -d pg`) to enable ' +
+        'read-only app_events verification. Skipping event assertions.',
+    );
+    return null;
+  }
+  const client = new pg.Client({ connectionString: SMOKE_DB_URL });
+  await client.connect();
+  try {
+    const res = await client.query(
+      `SELECT id, event_type, metadata, occurred_at
+         FROM public.app_events
+        WHERE workspace_id = $1
+          AND subject_type = 'property'
+          AND subject_id   = $2
+        ORDER BY id ASC`,
+      [workspace_id, property_id],
+    );
+    return res.rows.map((r) => ({
+      id: Number(r.id),
+      event_type: String(r.event_type),
+      metadata:
+        r.metadata && typeof r.metadata === 'object'
+          ? (r.metadata as Record<string, unknown>)
+          : null,
+      occurred_at: String(r.occurred_at),
+    }));
+  } finally {
+    await client.end().catch(() => {});
+  }
 }
 
 // ---------- main ----------
