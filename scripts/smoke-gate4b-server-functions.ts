@@ -146,7 +146,7 @@ async function fetchEvents(
   workspace_id: string,
   property_id: string,
 ): Promise<
-  Array<{ event_type: string; metadata: Record<string, unknown> | null; created_at: string }>
+  Array<{ event_type: string; metadata: Record<string, unknown> | null; occurred_at: string; id: number }>
 > {
   const { data, error } = await admin
     .from('app_events')
