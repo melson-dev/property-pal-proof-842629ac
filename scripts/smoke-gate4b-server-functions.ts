@@ -344,9 +344,14 @@ async function main() {
         );
         console.error(`Cleanup trash attempted for ${property_id}`);
       } catch (cleanupErr) {
-        console.error(
-          `Cleanup trash failed for ${property_id}: ${(cleanupErr as Error).message}`,
-        );
+        const cmsg = (cleanupErr as Error)?.message ?? String(cleanupErr);
+        // Already trashed by an earlier successful step — harmless, do not
+        // obscure the real failure above.
+        if (cmsg.includes('property_already_trashed')) {
+          console.error(`Cleanup noop for ${property_id}: already trashed`);
+        } else {
+          console.error(`Cleanup trash failed for ${property_id}: ${cmsg}`);
+        }
       }
     }
     console.error('\nFAILURE REPORT:', msg);
