@@ -128,11 +128,33 @@ When approval is granted, apply in this order against the proof DB:
    - `scripts/check-gate4b-rpc.ps1`
    - `scripts/check-grants-global.ps1`
 4. Re-run the Gate 4B server-function smoke. The previously failing
-   sequence (create → list → update real → update no-op → set_status →
-   trash → restore → list → cleanup-trash) must now complete with:
-   - update real: `metadata.changed_fields = ['title']` (or whichever field),
-   - update no-op: `metadata.no_op === true`, no new `app_events` row,
-   - `property.*` events appearing in `public.app_events` (5 rows total).
+   sequence (create → list → update real → update no-op → clear total_floors →
+   set_status → trash → restore → list → cleanup-trash) must now complete with:
+   - update real: `metadata.changed_fields = ['title']`,
+   - update no-op: no new `app_events` row (sentinel `no_op` dropped by sanitizer),
+   - clear `total_floors`: `metadata.changed_fields = ['total_floors']`,
+   - `property.*` events appearing in `public.app_events` (7 rows total).
+
+   Local smoke harness (drives the TS handler layer, not raw table writes):
+
+   ```powershell
+   $env:SUPABASE_URL = "<project-url>"
+   $env:SUPABASE_SERVICE_ROLE_KEY = "<service-role-key>"
+   # optional overrides:
+   # $env:GATE4B_SMOKE_WORKSPACE_ID = "<uuid>"
+   # $env:GATE4B_SMOKE_ACTOR_USER_ID = "<uuid>"
+   bun run scripts/smoke-gate4b-server-functions.ts
+   ```
+
+   The script calls the Gate 4B server handlers (createProperty →
+   listDefaultProperties → updateProperty real/no-op/clear total_floors →
+   setPropertyStatus → trashProperty → restoreProperty →
+   listDefaultProperties → final trashProperty), uses
+   `owner_contact_id = null` and title prefix `GATE4B_SMOKE_`, asserts the
+   emitted `property.*` event sequence and metadata sanitization
+   (no price/address/owner_contact_id/area_id/raw payload/row diffs/
+   no_op/slug_redacted; `changed_fields` is `string[]`), and leaves the
+   test property soft-deleted (no hard delete; audit trail preserved).
 5. The patched artifact checker (`scripts/check-gate4b-rpc-artifact.ps1`)
    must also pass on its own: run it standalone to confirm the new
    `_changed := _changed || '...'` guard reports 0 and exits 0.
