@@ -166,6 +166,19 @@ When approval is granted, apply in this order against the proof DB:
    property-handler steps still run to completion. The DB URL is never
    logged.
 
+   **Read-permission fallback:** if the supplied `GATE4B_SMOKE_DB_URL`
+   role cannot `SELECT` on `public.app_events` (PostgreSQL `42501` /
+   "permission denied for table app_events"), the harness ALSO treats
+   the event-verification block as SKIPPED rather than failing the
+   smoke. It prints:
+   `app_events verification skipped: provided DB_URL cannot SELECT public.app_events.`
+   The Gate 4B property server-function smoke passes independently of
+   this verification. Full `app_events` metadata verification requires a
+   `DB_URL` role with `SELECT` on `public.app_events`, or a future
+   approved read-only verification helper. **No additional grants should
+   be added just for the smoke harness without review** (do not grant
+   `SELECT` to `service_role`).
+
    The script calls the Gate 4B server handlers (createProperty →
    listDefaultProperties → updateProperty real/no-op/clear total_floors →
    setPropertyStatus → trashProperty → restoreProperty →
