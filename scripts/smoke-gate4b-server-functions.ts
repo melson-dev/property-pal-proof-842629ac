@@ -354,5 +354,8 @@ function summarize() {
 
 main().catch((e) => {
   console.error('Unhandled:', (e as Error).message);
-  process.exit(1);
+  // Use exitCode + return so Node can flush stdio and close open libuv
+  // handles (Supabase keepalive sockets) cleanly instead of asserting
+  // `!(handle->flags & UV_HANDLE_CLOSING)` on hard process.exit().
+  process.exitCode = 1;
 });
